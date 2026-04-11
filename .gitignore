@@ -1,0 +1,31 @@
+# Sonic Phoenix: Local Environment & Data Exclusion
+
+# 1. Environment
+.venv*/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# 2. Archives (Protect large binaries)
+*.zip
+*.7z
+*.rar
+ffmpeg/
+
+# 3. Data & Result Catalogs
+# We ignore these by default to prevent leaking personal library data
+.data/
+*.log
+*.json
+mismatch_report.json
+catalog.json
+
+# 4. Workspace Staging
+Duplicates_Staging/
+Unidentified/
+
+# 5. OS Junk
+Thumbs.db
+desktop.ini
+.DS_Store

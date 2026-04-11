@@ -1,0 +1,41 @@
+# =============================================================================
+# Sonic Phoenix — Python dependencies
+# =============================================================================
+# Install into a Python 3.12 virtual environment:
+#
+#    python3.12 -m venv .venv
+#    source .venv/bin/activate          # macOS / Linux
+#    .venv\Scripts\activate             # Windows PowerShell
+#    pip install -r requirements.txt
+#
+# Python 3.12 is REQUIRED. shazamio-core (a transitive dependency of shazamio)
+# ships pre-built wheels for 3.10–3.12 only; on 3.13+ pip will try to build
+# from source with Rust and will almost certainly fail on a fresh machine.
+# =============================================================================
+
+# ---- Core tagging / audio I/O ----
+mutagen>=1.47          # Read and write ID3, FLAC, MP4, Vorbis, WMA tags
+
+# ---- Phase 1: Acoustic identification ----
+shazamio>=0.6          # Unofficial Shazam API — acoustic fingerprint lookup
+                       # Pulls in shazamio-core which needs Python 3.10–3.12.
+
+# ---- Phase 2: Language classification ----
+langdetect>=1.0.9      # Naive Bayes language detector used for folder sorting
+
+# ---- Phase 4: Metadata enrichment ----
+requests>=2.31         # iTunes Search API + LrcLib lyrics client
+Pillow>=10.0           # Cover-art resize / embed pipeline
+
+# ---- Phase 6: Spotify sync (optional but installed by default) ----
+spotipy>=2.24          # Spotify Web API client with OAuth helper
+
+# ---- Optional: config loader ----
+python-dotenv>=1.0     # Lets config.py read a local .env file.
+                       # Without this, env vars must be set in the shell
+                       # before running the scripts.
+
+# ---- Optional: YouTube Music experiment (Phase 6A only) ----
+# ytmusicapi>=1.8       # Uncomment if you plan to run the legacy YT Music
+                       # backend instead of Spotify. Not used by the canonical
+                       # pipeline.
