@@ -1,104 +1,129 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 4C: Language folder consolidator + census
 =============================================================================
-Phase       : Phase 4: Enrichment
-Script Name : polish_library.py
-Status      : HISTORICAL EVOLUTION
-Description : Refining the enrichment bounds and standardizing artwork dimension minimums.
+Status : UTILITY — run any time you want to collapse stray ISO-code folders
+         (e.g. ``hi/``, ``pa/``, ``zh-cn/``) into their full human-readable
+         names, then print a per-language file census.
 
-Use this script as a technical reference for the engineering blog post.
+Behaviour
+---------
+For every immediate child of ``SORTED_ROOT``:
+  - If the folder name is a known ISO 639-1 / langdetect code, rename it
+    to the full language name from ``ISO_TO_NAME`` below. If the target
+    folder already exists, merge the contents instead of renaming.
+  - Otherwise leave it alone.
+
+After the rename pass the script walks every language folder and prints a
+count of audio (and sidecar) files, plus a summary of the
+``DUPLICATES_STAGING`` area.
+
+This script is safe to run repeatedly — renaming an already-canonical
+folder is a no-op.
 =============================================================================
 """
 
-# PHASE 4: Cleanup & Finalization (Internal Phase V2)
-# Purpose: Final Library Polisher that consolidates language folders and runs a final census.
+from __future__ import annotations
 
 import os
-import json
+import shutil
 from pathlib import Path
 
-# Configuration
-SORTED_ROOT = Path(r"t:\Music\Sorted")
-Sonic Phoenix_DIR = Path(r"t:\Music\sonic-phoenix")
-DUPLICATES_DIR = Sonic Phoenix_DIR / "Duplicates_Staging"
+import config
 
-# Extended Language Mapping
-LANG_MAP = {
-    'hi': 'Hindi', 'pa': 'Punjabi', 'en': 'English', 'te': 'Telugu', 'ta': 'Tamil',
-    'es': 'Spanish', 'fr': 'French', 'de': 'German', 'it': 'Italian', 'nl': 'Dutch',
-    'pt': 'Portuguese', 'ru': 'Russian', 'ja': 'Japanese', 'ko': 'Korean',
-    'id': 'Indonesian', 'tr': 'Turkish', 'ar': 'Arabic',
-    'af': 'Afrikaans', 'ca': 'Catalan', 'cs': 'Czech', 'cy': 'Welsh', 'da': 'Danish',
-    'et': 'Estonian', 'fi': 'Finnish', 'hr': 'Croatian', 'hu': 'Hungarian',
-    'lt': 'Lithuanian', 'no': 'Norwegian', 'pl': 'Polish', 'ro': 'Romanian',
-    'sl': 'Slovenian', 'so': 'Somali', 'sq': 'Albanian', 'sv': 'Swedish',
-    'sw': 'Swahili', 'tl': 'Tagalog', 'vi': 'Vietnamese', 'zh-cn': 'Chinese',
+ISO_TO_NAME: dict[str, str] = {
+    "af": "Afrikaans", "ar": "Arabic", "bg": "Bulgarian", "bn": "Bengali",
+    "ca": "Catalan", "cs": "Czech", "cy": "Welsh", "da": "Danish",
+    "de": "German", "el": "Greek", "en": "English", "es": "Spanish",
+    "et": "Estonian", "fa": "Persian", "fi": "Finnish", "fr": "French",
+    "gu": "Gujarati", "he": "Hebrew", "hi": "Hindi", "hr": "Croatian",
+    "hu": "Hungarian", "id": "Indonesian", "it": "Italian", "ja": "Japanese",
+    "kn": "Kannada", "ko": "Korean", "lt": "Lithuanian", "lv": "Latvian",
+    "mk": "Macedonian", "ml": "Malayalam", "mr": "Marathi", "ne": "Nepali",
+    "nl": "Dutch", "no": "Norwegian", "pa": "Punjabi", "pl": "Polish",
+    "pt": "Portuguese", "ro": "Romanian", "ru": "Russian", "sk": "Slovak",
+    "sl": "Slovenian", "so": "Somali", "sq": "Albanian", "sv": "Swedish",
+    "sw": "Swahili", "ta": "Tamil", "te": "Telugu", "th": "Thai",
+    "tl": "Tagalog", "tr": "Turkish", "uk": "Ukrainian", "ur": "Urdu",
+    "vi": "Vietnamese", "zh-cn": "Chinese", "zh-tw": "Chinese",
 }
 
-def polish_library():
-    print("--- Final Library Polisher (V2) Started ---")
-    
-    # 1. Inspect all folders in Sorted
-    if not SORTED_ROOT.exists():
-        print("Error: Sorted folder not found.")
+
+def _move_contents(src: Path, dst: Path) -> None:
+    """Merge ``src`` into ``dst`` recursively, then remove the empty ``src``."""
+    for sub in list(src.iterdir()):
+        target = dst / sub.name
+        try:
+            if target.exists() and sub.is_dir() and target.is_dir():
+                _move_contents(sub, target)
+                try:
+                    sub.rmdir()
+                except OSError:
+                    pass
+            else:
+                shutil.move(str(sub), str(target))
+        except Exception as exc:  # noqa: BLE001
+            print(f"  [warn] merge {sub}: {exc}")
+    try:
+        src.rmdir()
+    except OSError:
+        pass
+
+
+def polish_library() -> None:
+    print("--- Phase 4C: Language folder polish + census ---")
+    config.require_music_root()
+
+    if not config.SORTED_ROOT.exists():
+        print(f"[error] {config.SORTED_ROOT} not found.")
         return
 
-    for item in SORTED_ROOT.iterdir():
-        if not item.is_dir(): continue
-        
-        iso = item.name.lower()
-        if (len(iso) == 2 or iso in ['zh-cn']) and iso in LANG_MAP:
-            target_name = LANG_MAP[iso]
-            target_path = SORTED_ROOT / target_name
-            
-            print(f"[POLISH] Consolidating {item.name} -> {target_name}")
-            
-            if target_path.exists() and target_path != item:
-                # Move contents manually
-                for sub in item.iterdir():
-                    try:
-                        shutil_move_robust(sub, target_path / sub.name)
-                    except: pass
-                try: os.rmdir(item)
-                except: pass
-            else:
-                try: os.rename(item, target_path)
-                except: pass
+    # ---- Step 1: rename/merge ISO-coded folders ----
+    for item in list(config.SORTED_ROOT.iterdir()):
+        if not item.is_dir() or item.name in config.SKIP_DIRNAMES:
+            continue
 
-    # 2. Final Census
+        iso = item.name.lower()
+        if iso not in ISO_TO_NAME:
+            continue
+
+        target = config.SORTED_ROOT / ISO_TO_NAME[iso]
+        if target == item:
+            continue
+
+        print(f"[POLISH] {item.name} → {target.name}")
+        if target.exists():
+            _move_contents(item, target)
+        else:
+            try:
+                item.rename(target)
+            except OSError as exc:
+                print(f"  [warn] rename failed: {exc}")
+
+    # ---- Step 2: census ----
+    print("\n--- Census ---")
     total_sorted = 0
-    print("\n--- Final Census Report ---")
-    report = []
-    for lang_dir in SORTED_ROOT.iterdir():
-        if not lang_dir.is_dir(): continue
-        count = sum([len(files) for r, d, files in os.walk(lang_dir)])
+    report: list[str] = []
+    for lang_dir in sorted(config.SORTED_ROOT.iterdir()):
+        if not lang_dir.is_dir():
+            continue
+        count = sum(len(files) for _root, _dirs, files in os.walk(lang_dir))
         total_sorted += count
-        report.append(f"[{lang_dir.name}]: {count} files")
-    
-    for line in sorted(report):
+        report.append(f"  [{lang_dir.name}]: {count} files")
+
+    for line in report:
         print(line)
 
     duplicate_count = 0
-    if DUPLICATES_DIR.exists():
-        duplicate_count = sum([len(files) for r, d, files in os.walk(DUPLICATES_DIR)])
+    if config.DUPLICATES_STAGING.exists():
+        duplicate_count = sum(
+            len(files) for _root, _dirs, files in os.walk(config.DUPLICATES_STAGING)
+        )
 
-    print(f"\nSorted Tracks:  {total_sorted}")
-    print(f"Duplicates:     {duplicate_count}")
-    print(f"--------------------------")
-    print(f"GRAND TOTAL:    {total_sorted + duplicate_count}")
-    print(f"Original Count: 7247")
+    print(f"\nSorted files     : {total_sorted}")
+    print(f"Duplicates staged: {duplicate_count}")
+    print(f"Grand total      : {total_sorted + duplicate_count}")
 
-def shutil_move_robust(src, dst):
-    import shutil
-    try:
-        shutil.move(src, dst)
-    except shutil.Error:
-        if src.is_dir() and dst.is_dir():
-            for s in src.iterdir():
-                shutil_move_robust(s, dst / s.name)
-            try: os.rmdir(src)
-            except: pass
 
 if __name__ == "__main__":
     polish_library()

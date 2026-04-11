@@ -1,0 +1,28 @@
+{
+    "_comment": "Example Spanish language hint file. Pattern is the same as English.json / Hindi.json — copy to config/language_hints/Spanish.json to activate. Use this as a template when adding any new language.",
+    "artists": [
+        "shakira",
+        "bad bunny",
+        "j balvin",
+        "rosalia",
+        "enrique iglesias",
+        "luis fonsi",
+        "daddy yankee",
+        "maluma",
+        "ozuna",
+        "anuel aa"
+    ],
+    "dna": [
+        "iglesias",
+        "fonsi",
+        "balvin"
+    ],
+    "keywords": [
+        "latino",
+        "reggaeton",
+        "salsa",
+        "bachata",
+        "cumbia"
+    ],
+    "lang_codes": ["es"]
+}

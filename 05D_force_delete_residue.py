@@ -1,62 +1,80 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 5D: Force-delete the Unidentified residue
 =============================================================================
-Phase       : Phase 5: Cleaning
-Script Name : force_delete_residue.py
-Status      : HISTORICAL EVOLUTION
-Description : Hard-purging Site-Branded MP3s (e.g. 'downloaded_from.com').
+Status : DESTRUCTIVE UTILITY — DELETES the entire ``UNIDENTIFIED_DIR``
+         tree. Run this only if you have inspected the contents and
+         decided you don't want to keep them.
+Run if : You're confident the Phase 1–3 sorters caught everything you
+         care about, and the leftover Unidentified bucket is just noise
+         you want gone before publishing the final library.
 
-Use this script as a technical reference for the engineering blog post.
+Behaviour
+---------
+1. Recursively deletes ``UNIDENTIFIED_DIR``, clearing read-only flags
+   on Windows so a single locked file can't abort the whole purge.
+2. Walks the rest of ``SORTED_ROOT`` and prints a per-language census
+   so you can sanity-check the totals after the purge.
+
+This script does NOT touch anything outside ``UNIDENTIFIED_DIR``. The
+delete is one ``shutil.rmtree`` call, after which control returns to
+the census routine.
+
+Reading this file is the safest way to understand exactly what gets
+removed before you run it.
 =============================================================================
 """
 
-# PHASE 4: Cleanup & Finalization (Internal Phase 14)
-# Purpose: Force-Deleting Residue and running the final project census.
+from __future__ import annotations
 
 import os
 import shutil
 import stat
 from pathlib import Path
 
-# Configuration
-UNIDENTIFIED_ROOT = Path(r"t:\Music\Sorted\Unidentified")
+import config
 
-def remove_readonly(func, path, excinfo):
-    """Clear the read-only bit and retry the deletion."""
-    os.chmod(path, stat.S_IWRITE)
-    func(path)
 
-def force_delete_unidentified():
-    print("--- Phase 14: Force-Deleting Residue Started ---")
-    
-    if not UNIDENTIFIED_ROOT.exists():
-        print("Scrub complete: Unidentified folder already gone.")
+def remove_readonly(func, path, _excinfo):
+    """``shutil.rmtree`` ``onerror`` callback that clears the read-only bit."""
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    except OSError:
+        pass
+
+
+def force_delete_unidentified() -> None:
+    print("--- Phase 5D: Force-delete Unidentified residue ---")
+    config.require_music_root()
+
+    if config.UNIDENTIFIED_DIR.exists():
+        try:
+            shutil.rmtree(config.UNIDENTIFIED_DIR, onerror=remove_readonly)
+            print(f"[ok] deleted {config.UNIDENTIFIED_DIR}")
+        except OSError as exc:
+            print(f"[error] {exc}")
+    else:
+        print(f"[info] {config.UNIDENTIFIED_DIR} already gone.")
+
+    # ---- Final per-language census ----
+    print("\n--- Final census ---")
+    if not config.SORTED_ROOT.exists():
         return
 
-    try:
-        shutil.rmtree(UNIDENTIFIED_ROOT, onerror=remove_readonly)
-        print(f"  Successfully deleted: {UNIDENTIFIED_ROOT}")
-    except Exception as e:
-        print(f"  [ERROR] Final scrub failed: {e}")
+    total = 0
+    for lang_dir in sorted(config.SORTED_ROOT.iterdir()):
+        if not lang_dir.is_dir() or lang_dir.name in config.SKIP_DIRNAMES:
+            continue
+        count = 0
+        for _root, _dirs, files in os.walk(lang_dir):
+            for f in files:
+                if Path(f).suffix.lower() in config.AUDIO_EXTENSIONS:
+                    count += 1
+        total += count
+        print(f"  {lang_dir.name}: {count}")
+    print(f"\n  total: {total}")
 
-    # Final Census
-    print("\n--- Final Project Census ---")
-    song_count = 0
-    lang_counts = {"English": 0, "Hindi": 0}
-
-    for lang in ["English", "Hindi"]:
-        lang_path = UNIDENTIFIED_ROOT.parent / lang
-        if lang_path.exists():
-            for root, dirs, files in os.walk(lang_path):
-                for f in files:
-                    if f.lower().endswith(('.mp3', '.flac', '.m4a')):
-                        song_count += 1
-                        lang_counts[lang] += 1
-                        
-    print(f"Total Unique Tracks: {song_count}")
-    print(f"  English:           {lang_counts['English']}")
-    print(f"  Hindi:             {lang_counts['Hindi']}")
 
 if __name__ == "__main__":
     force_delete_unidentified()

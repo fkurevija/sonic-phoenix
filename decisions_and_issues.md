@@ -1,7 +1,7 @@
 # Decisions and Issues Log
 
 ## Initial Setup & Strategy
-- **Decision:** All workspace settings, logs, and executable AI artifacts will be placed in `t:\Music\sonic-phoenix`.
+- **Decision:** All workspace settings, logs, and executable AI artifacts will be placed inside the repo directory or under `<DATA_DIR>` (see `config.py`). Nothing writes into the user's live music hierarchy.
 - **Decision:** Deletion of any duplicate file is explicitly prohibited without user intervention. Instead, strict duplicates will be moved to a `Duplicates_Staging` folder.
 - **Decision:** As a primary method to deduplicate without relying strictly on potentially altered ID3 tags, we will first capture standard file hashes (SHA-256). For files with identical hashes, only one copy is needed.
 
@@ -10,7 +10,7 @@
 - **Decision:** User chose Option B to use an older Python version (e.g. Python 3.12) to create the environment rather than using AcoustID.
 - **Pivotal Decision:** Junk ID3 metadata in the collection (e.g. "01", "SongsLover.pk") rendered the initial metadata extraction unreliable. The new strategy is to force **every single file (~7,000)** through `shazamio` acoustic fingerprinting to establish a clean source of truth, ignoring local tags entirely.
 - **Strategy:** Use `shazam_all_files.py` with 20-way concurrency to identify the entire library and save to `shazam_final_results.json`.
-- **Target Sorting Logic:** `t:\Music\Sorted\<Language>\<Artist>\<Album>\<Artist> - <Title>.mp3`
+- **Target Sorting Logic:** `<SORTED_ROOT>/<Language>/<Artist>/<Album>/<Artist> - <Title>.<ext>`
 
 ## Phase 3 Update
 

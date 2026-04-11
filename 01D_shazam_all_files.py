@@ -1,108 +1,183 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 1D: High-concurrency mass Shazam identification
 =============================================================================
-Phase       : Phase 1: Discovery
-Script Name : shazam_all_files.py
-Status      : HISTORICAL EVOLUTION
-Description : The full 20-way concurrent Shazam pipeline that ran against 5,032 local files to build the ground truth.
+Status   : CANONICAL — this is the recommended entry point for Phase 1.
+Purpose  : Walk every audio file under ``MUSIC_ROOT`` and ask Shazam to
+           identify it, producing the ground-truth catalog that every
+           downstream phase relies on.
 
-Use this script as a technical reference for the engineering blog post.
+Why this exists
+---------------
+Real music collections are full of lies. Tag frames say things like
+``Artist: 01`` and ``Album: SongsLover.pk``, or they're simply empty. Instead
+of trusting local metadata, this script feeds the raw audio of every file to
+Shazam's acoustic recogniser and records whatever Shazam thinks the track
+actually is. The resulting JSON is the single source of truth for Phase 3
+sorting and Phase 4 enrichment.
+
+How it works
+------------
+1. Walks ``MUSIC_ROOT`` with pipeline-safe skip rules (see ``config.SKIP_DIRNAMES``).
+2. Skips files whose path is already present in the results file — this is
+   what makes the script resumable; you can Ctrl-C and re-run any time.
+3. Dispatches lookups via an ``asyncio.Semaphore`` limited to
+   ``config.SHAZAM_CONCURRENCY`` simultaneous calls. 20 is the default; drop
+   it in your ``.env`` if you get rate limited.
+4. Flushes the results JSON to disk every 100 files so an interrupted run
+   loses at most ~100 lookups.
+
+Output
+------
+``config.SHAZAM_RESULTS`` — a JSON dict keyed by absolute file path, where
+each value is::
+
+    {
+        "artist": "Daft Punk",
+        "title":  "One More Time",
+        "genres": "Dance",
+        "success": true
+    }
+
+Files with no match land with ``success: false`` and an ``error`` field so
+Phase 3 can route them to ``UNIDENTIFIED_DIR`` instead of dropping them.
+
+Dependencies
+------------
+- shazamio  (Python 3.10–3.12)
+- ffmpeg on PATH (or ``FFMPEG_BIN`` set in .env)
 =============================================================================
 """
 
-# PHASE 2: Identification & Enrichment
-# Purpose: High-concurrency mass identification using Shazam.
+from __future__ import annotations
 
-import os
-import json
 import asyncio
+import json
+import os
 from pathlib import Path
+
 from shazamio import Shazam
 
-# Configuration
-MUSIC_ROOT = Path(r"t:\Music")
-DATA_DIR = MUSIC_ROOT / ".data"
-Sonic Phoenix_DIR = MUSIC_ROOT / "sonic-phoenix"
-RESULTS_FILE = DATA_DIR / "shazam_final_results.json"
-CONCURRENCY_LIMIT = 20  # How many songs to identify at once over the network
+import config
 
-async def identify_file(shazam, semaphore, filepath, results):
-    """Identifies a single file and stores the result."""
-    if str(filepath) in results:
+
+async def identify_file(
+    shazam: Shazam,
+    semaphore: asyncio.Semaphore,
+    filepath: Path,
+    results: dict,
+) -> None:
+    """Identify one audio file and write the result into ``results``.
+
+    This is deliberately side-effecty on the shared ``results`` dict so the
+    outer driver can flush a single authoritative snapshot to disk between
+    chunks — the alternative (collecting return values) doubles the memory
+    footprint for a 7k-track library.
+    """
+    key = str(filepath)
+    if key in results:
+        # Already identified in a previous run — skip the network call.
         return
 
     async with semaphore:
         try:
-            # We only upload a snippet (shazamio handles this) to save bandwidth
-            out = await shazam.recognize(str(filepath))
-            
-            if 'track' in out:
-                track = out['track']
-                results[str(filepath)] = {
-                    "artist": track.get('subtitle'),
-                    "title": track.get('title'),
-                    "genres": track.get('genres', {}).get('primary', 'Unknown'),
-                    "success": True
-                }
-                print(f"MATCH: {results[str(filepath)]['artist']} - {results[str(filepath)]['title']}")
-            else:
-                results[str(filepath)] = {"artist": None, "title": None, "success": False, "error": "No match found"}
-                print(f"NO MATCH: {filepath.name}")
-        except Exception as e:
-            # results[str(filepath)] = {"artist": None, "title": None, "success": False, "error": str(e)}
-            print(f"ERROR processing {filepath.name}: {e}")
+            # shazamio uploads only a short audio fingerprint, not the
+            # whole file, so bandwidth cost is small even over cellular.
+            out = await shazam.recognize(key)
 
-async def run_mass_identification():
-    # Load existing results to allow resume
-    results = {}
-    if RESULTS_FILE.exists():
+            if "track" in out:
+                track = out["track"]
+                results[key] = {
+                    "artist": track.get("subtitle"),
+                    "title": track.get("title"),
+                    "genres": track.get("genres", {}).get("primary", "Unknown"),
+                    "success": True,
+                }
+                print(
+                    f"MATCH: {results[key]['artist']} - {results[key]['title']}"
+                )
+            else:
+                results[key] = {
+                    "artist": None,
+                    "title": None,
+                    "success": False,
+                    "error": "No match found",
+                }
+                print(f"NO MATCH: {filepath.name}")
+        except Exception as exc:  # noqa: BLE001
+            # We deliberately do NOT persist the error in the results dict.
+            # A transient network failure should let the file be retried on
+            # the next run; storing a permanent failure entry would skip it.
+            print(f"ERROR {filepath.name}: {exc}")
+
+
+async def run_mass_identification() -> None:
+    """Top-level driver. Walks the library, runs workers, writes results."""
+    config.require_music_root()
+    config.ensure_dirs()
+    config.ensure_ffmpeg_on_path()
+
+    # ---- Resume support --------------------------------------------------
+    results: dict = {}
+    if config.SHAZAM_RESULTS.exists():
         try:
-            with open(RESULTS_FILE, 'r', encoding='utf-8') as f:
-                results = json.load(f)
-                print(f"Resuming... Loaded {len(results)} existing identifications.")
-        except:
-            pass
+            with open(config.SHAZAM_RESULTS, "r", encoding="utf-8") as fh:
+                results = json.load(fh)
+            print(f"Resuming with {len(results)} existing matches.")
+        except json.JSONDecodeError:
+            # Corrupt state file. Don't silently overwrite the user's data —
+            # recommend running 05A_repair_json.py.
+            print(
+                f"[warn] {config.SHAZAM_RESULTS} is not valid JSON. "
+                f"Run 05A_repair_json.py or move the file aside."
+            )
+            return
 
     shazam = Shazam()
-    semaphore = asyncio.Semaphore(CONCURRENCY_LIMIT)
-    
-    # Gather all audio files
-    extensions = {'.mp3', '.m4a', '.flac', '.wav', '.ogg'}
-    all_files = []
-    
-    print("Gathering file list...")
-    for root, dirs, files in os.walk(MUSIC_ROOT):
-        if "sonic-phoenix" in root or ".gemini" in root:
-            continue
+    semaphore = asyncio.Semaphore(config.SHAZAM_CONCURRENCY)
+
+    # ---- Enumerate audio files under MUSIC_ROOT --------------------------
+    all_files: list[Path] = []
+    print(f"Scanning {config.MUSIC_ROOT}...")
+    for root, dirs, files in os.walk(config.MUSIC_ROOT):
+        # Prune working directories so we never try to Shazam our own
+        # staging folders, venvs, etc.
+        dirs[:] = [d for d in dirs if d not in config.SKIP_DIRNAMES]
+
         for file in files:
             path = Path(root) / file
-            if path.suffix.lower() in extensions:
-                if str(path) not in results:
-                    all_files.append(path)
+            if path.suffix.lower() not in config.AUDIO_EXTENSIONS:
+                continue
+            if str(path) in results:
+                continue
+            all_files.append(path)
 
     if not all_files:
-        print("All files already processed!")
+        print("Nothing new to identify — results already up to date.")
         return
 
-    print(f"Starting identification for {len(all_files)} files...")
-    
-    # We process in chunks to save the file periodically
+    print(
+        f"Starting identification: {len(all_files)} files @ "
+        f"concurrency {config.SHAZAM_CONCURRENCY}"
+    )
+
+    # ---- Process in chunks so we get periodic state flushes --------------
     chunk_size = 100
     for i in range(0, len(all_files), chunk_size):
-        chunk = all_files[i:i + chunk_size]
+        chunk = all_files[i : i + chunk_size]
         tasks = [identify_file(shazam, semaphore, f, results) for f in chunk]
         await asyncio.gather(*tasks)
-        
-        # Periodic save
-        with open(RESULTS_FILE, 'w', encoding='utf-8') as f:
-            json.dump(results, f, indent=4)
-        
-        print(f"Progress: {min(i + chunk_size, len(all_files))}/{len(all_files)} files processed...")
 
-    print(f"\nCleanup Identification Complete! Results saved to {RESULTS_FILE}")
+        # Snapshot after every chunk so a Ctrl-C between chunks loses at
+        # most ``chunk_size`` files worth of lookups.
+        with open(config.SHAZAM_RESULTS, "w", encoding="utf-8") as fh:
+            json.dump(results, fh, indent=4)
+
+        done = min(i + chunk_size, len(all_files))
+        print(f"Progress: {done}/{len(all_files)}")
+
+    print(f"\nDone. Results → {config.SHAZAM_RESULTS}")
+
 
 if __name__ == "__main__":
-    if not Sonic Phoenix_DIR.exists():
-        Sonic Phoenix_DIR.mkdir(parents=True)
     asyncio.run(run_mass_identification())

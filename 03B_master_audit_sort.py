@@ -1,152 +1,153 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 3B: Audit folder language triage
 =============================================================================
-Phase       : Phase 3: Hierarchical Audit
-Script Name : master_audit_sort.py
-Status      : HISTORICAL EVOLUTION
-Description : Broad pass scanner looking for empty folders or orphaned site-branded mp3s.
+Status  : UTILITY — run after 03A if you have a large ``Audit_Needed``
+          folder full of artists that still need to be routed to the
+          right language subtree.
+Purpose : Route every artist folder inside
+          ``<UNIDENTIFIED_DIR>/Audit_Needed`` into the language subtree
+          whose "hint list" claims that artist.
 
-Use this script as a technical reference for the engineering blog post.
+How the hint lists work
+-----------------------
+Drop one or more JSON files into ``config/language_hints/`` in this repo
+root. Each file is named after the target language (e.g. ``Hindi.json``,
+``Spanish.json``, ``Japanese.json``) and contains a flat JSON list of
+artist-name substrings that belong to that language::
+
+    [
+      "A.R. Rahman",
+      "Arijit Singh",
+      "Kishore Kumar"
+    ]
+
+At runtime this script loads every ``*.json`` file in that directory and
+builds a dictionary of ``{"Language": [substrings]}``. For each unsorted
+artist folder, it performs a case-insensitive substring match against
+each language's hints. The first match wins; folders with no match are
+left untouched so the user can curate them manually.
+
+Language-agnostic by construction
+---------------------------------
+If ``config/language_hints/`` is empty, this script is a no-op. It never
+hardcodes any language or artist list. The legacy Hindi/English lists
+that shipped with the original project are preserved in
+``config/language_hints/examples/`` so users can copy them into their own
+hints folder as a starting point.
 =============================================================================
 """
 
-# PHASE 3: Sorting & Organization (Internal Phase 13.5)
-# Purpose: Master Agentic Sort using curated artist lists.
+from __future__ import annotations
 
+import json
 import os
 import shutil
 from pathlib import Path
 
-# Configuration
-SORTED_ROOT = Path(r"t:\Music\Sorted")
-AUDIT_ROOT = SORTED_ROOT / "Unidentified" / "Audit_Needed"
-ENGLISH_ROOT = SORTED_ROOT / "English"
-HINDI_ROOT = SORTED_ROOT / "Hindi"
+import config
 
-# MASTER LIBRARIAN LIST (Common Sense Identification)
-HINDI_LIST = {
-    "Aasma Group", "Abhijeet", "Abhijeet Sawant", "Aadesh Shrivastava", "Adnan Sami", "Aima Baig", 
-    "Akriti Kakar", "Alisha Chinai", "Alka Yagnik", "Amaal Mallik", "Amit Trivedi", "Amir Jamal", 
-    "Amrinder Gill", "Anand Raj Anand", "Anuradha Paudwal", "Anu Malik", "Arijit Singh", "A.R. Rahman", 
-    "Atif Aslam", "Babul Supriyo", "Badshah", "Bali Brahmbhatt", "Bally Sagoo", "Bappi Lahiri", 
-    "Benny Dayal", "Bhupinder Singh", "Bombay Rockers", "Daler Mehndi", "Diljit Dosanjh", "Guru Randhawa", 
-    "Ghanshyam Vaswani", "Ghulam Ali", "Gippy Grewal", "Hardy Sandhu", "Hariharan", "Hema Sardesai", 
-    "Himesh Reshammiya", "Honey Singh", "Ilaiyaraaja", "Indian Ocean", "Jagjit Singh", "Jasleen Royal", 
-    "Jassi Gill", "Jassi Sidhu", "Jatin-Lalit", "Jawad Ahmed", "Jaz Dhami", "Jazzy B", "Jigar Saraiya", 
-    "Jubin Nautiyal", "Junoon", "K.S. Chithra", "KK", "Kailash Kher", "Kavita Krishnamurthy", "Kishore Kumar", 
-    "Kumar Sanu", "Lata Mangeshkar", "Lucky Ali", "M.M. Keeravani", "Mahendra Kapoor", "Malkauns", 
-    "Mamta Sharma", "Mika Singh", "Mithoon", "Mohammed Rafi", "Mohit Chauhan", "Mukesh", "Nadeem-Shravan", 
-    "Neeraj Shridhar", "Neha Kakkar", "Nusrat Fateh Ali Khan", "Pankaj Udhas", "Palak Muchhal", 
-    "Panjabi Hit Squad", "Panjabi MC", "Parthiv Gohil", "Pathiv Gohil", "Pritam", "R.D. Burman", "Rabbi Shergill", 
-    "Raftaar", "Rahat Fateh Ali Khan", "Rajesh Roshan", "Rani Randeep", "Rashid Ali", "RDB", "Rekha Bhardwaj", 
-    "Richa Sharma", "Rishi Rich", "S.D. Burman", "S.P. Balasubrahmanyam", "Sachin-Jigar", "Sajid-Wajid", 
-    "Salil Chowdhury", "Salim-Sulaiman", "Salim Merchant", "Sandeep Chowta", "Sandesh Shandilya", "Shandilya", 
-    "Shamil Tandon", "Shamir Tandon", "Shaan", "Shankar-Ehsaan-Loy", "Shankar Mahadevan", "Shantanu Moitra", 
-    "Sharib-Toshi", "Shilpa Rao", "Shiv-Hari", "Shreya Ghoshal", "Sidarth Suhas", "Silk Route", "Sona Mohapatra", 
-    "Sonu Nigam", "Sukhbir", "Sukhwinder Singh", "Sunidhi Chauhan", "Suresh Wadkar", "Tanishk Bagchi", 
-    "Udit Narayan", "Usha Uthup", "Uttam Singh", "Vaishali Samant", "Vijay Benedict", "Vinod Rathod", 
-    "Vishal-Shekhar", "Vishal Bhardwaj", "Vishal Dadlani", "Wajid", "Yo Yo Honey Singh", "Zubin Garg",
-    "Zubeen Garg", "Bad Meets Evil", "Bohemia", "Salaam-E-Ishq", "Xulfi", "Zindegi Mere Ghar"
-}
+# Where audit-needed artist folders live before triage.
+AUDIT_ROOT = config.UNIDENTIFIED_DIR / "Audit_Needed"
 
-ENGLISH_LIST = {
-    "50 Cent", "AC/DC", "ARH", "AWOLNATION", "Alicia Keys", "Amy Winehouse", "Angels & Agony", 
-    "Anna Kendrick", "Arctic Monkeys", "Ariana Grande", "Avicii", "Avril Lavigne", "Backstreet Boys", 
-    "Badfinger", "Baha Men", "Baltimora", "Bebe Rexha", "Bell Biv DeVoe", "Benassi Bros.", "Blake Shelton", 
-    "Blue", "Bob James", "Bobby Brown", "Bon Jovi", "Boyz II Men", "Britney Spears", "Bruno Mars", 
-    "Bryan Adams", "Busta Rhymes", "C Breezy", "Calvin Harris", "Camila Cabello", "Carly Rae Jepsen", 
-    "Carrie Underwood", "Cascada", "Cash Cash", "Charlie Puth", "Cher Lloyd", "Cheryl", "Chris Brown", 
-    "Ciara", "Coldplay", "Céline Dion", "David Guetta", "Daft Punk", "Demi Lovato", "Disclosure", 
-    "DJ Antoine", "DJ Aligator", "Don Omar", "Drake", "Eminem", "En Vogue", "Evanescence", "Fall Out Boy", 
-    "Fergie", "Flo Rida", "Florence + the Machine", "Foo Fighters", "French Montana", "Fun", "GOW", 
-    "Good Charlotte", "Gorillaz", "Green Day", "Guns N' Roses", "Halsey", "Imagine Dragons", "Inna", 
-    "J Balvin", "Jason Aldean", "Jay-Z", "Jennifer Lopez", "Jeremih", "Jessie J", "John Legend", 
-    "Jonas Blue", "Justin Bieber", "Justin Timberlake", "Katy Perry", "Kelly Clarkson", "Kesha", 
-    "Khalid", "Lady Gaga", "Lana Del Rey", "Liam Payne", "Linkin Park", "Lorde", "Luis Fonsi", 
-    "Luke Bryan", "Maroon 5", "Mary J. Blige", "Metallica", "Michael Jackson", "Miley Cyrus", 
-    "Mumford & Sons", "My Chemical Romance", "Nelly", "Nelly Furtado", "Nirvana", "One Direction", 
-    "OneRepublic", "Owl City", "Paramore", "Passenger", "Pink Floyd", "Pitbull", "Prince", "Queen", 
-    "Red Hot Chili Peppers", "Rihanna", "Robbie Williams", "Robin Thicke", "Ronan Keating", "Sia", 
-    "Simple Plan", "Skrillex", "Snoop Dogg", "Snow Patrol", "Sum 41", "System of a Down", "Taio Cruz", 
-    "Taylor Swift", "The Beatles", "The Black Keys", "The Game", "The Killers", "The Lumineers", 
-    "The Offspring", "The Prodigy", "The Weeknd", "Timbaland", "Tiësto", "Tove Lo", "Train", 
-    "twenty one pilots", "Tyga", "U2", "Usher", "Vengaboys", "Wiz Khalifa", "will.i.am", "Zara Larsson", "Zedd"
-}
+# Directory users drop language hint JSON files into.
+HINTS_DIR = config._REPO_DIR / "config" / "language_hints"
 
-def master_audit_sort():
-    print("--- Phase 13.5: Master Agentic Sort Started ---")
-    
-    stats = {"hindi": 0, "english": 0, "moved": 0, "uncertain": 0}
-    
+
+def _load_hints() -> dict[str, list[str]]:
+    """Return ``{language_name: [artist substrings]}`` loaded from disk."""
+    hints: dict[str, list[str]] = {}
+    if not HINTS_DIR.exists():
+        return hints
+
+    for path in sorted(HINTS_DIR.glob("*.json")):
+        # Skip the examples subfolder.
+        if path.parent.name == "examples":
+            continue
+        lang = path.stem
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, list):
+                hints[lang] = [str(item).lower() for item in data if item]
+        except (OSError, json.JSONDecodeError):
+            print(f"[warn] Could not read hint file {path}")
+    return hints
+
+
+def _classify(artist_name: str, hints: dict[str, list[str]]) -> str | None:
+    """Return the first matching language name, or ``None``."""
+    lower = artist_name.lower()
+    for lang, needles in hints.items():
+        for needle in needles:
+            if needle and needle in lower:
+                return lang
+    return None
+
+
+def master_audit_sort() -> None:
+    print("--- Phase 3B: Audit folder triage ---")
+    config.require_music_root()
+
     if not AUDIT_ROOT.exists():
-        print("Audit root not found.")
+        print(f"Nothing to do — {AUDIT_ROOT} does not exist.")
         return
 
-    # 1. Broad Identification based on Artist folder names
+    hints = _load_hints()
+    if not hints:
+        print(
+            f"No language hint files found in {HINTS_DIR}.\n"
+            f"Drop <Language>.json files there (see README → Phase 3B)."
+        )
+        return
+
+    print(f"Loaded hints for {len(hints)} language(s): {sorted(hints)}")
+
+    stats = {"moved_files": 0, "classified": 0, "uncertain": 0}
+
     for artist_dir in AUDIT_ROOT.iterdir():
-        if not artist_dir.is_dir(): continue
-        
-        artist_name = artist_dir.name
-        
-        # Heuristic: Check if part of the name matches our lists
-        is_hindi = False
-        is_english = False
-        
-        name_lower = artist_name.lower()
-        
-        # Check Hindi List
-        for h in HINDI_LIST:
-            if h.lower() in name_lower:
-                is_hindi = True
-                break
-        
-        # Check English List
-        if not is_hindi:
-            for e in ENGLISH_LIST:
-                if e.lower() in name_lower:
-                    is_english = True
-                    break
-        
-        # 2. Execute Move
-        if is_hindi or is_english:
-            target_root = HINDI_ROOT if is_hindi else ENGLISH_ROOT
-            dest_artist_dir = target_root / artist_name
-            dest_artist_dir.mkdir(exist_ok=True)
-            
-            # Flatten to artist root
-            for root, dirs, files in os.walk(artist_dir):
-                for file in files:
-                    current_file = Path(root) / file
-                    if current_file.suffix.lower() not in {'.mp3', '.flac', '.m4a', '.txt'}: continue
-                    
-                    dest_path = dest_artist_dir / file
-                    if dest_path.exists():
-                        dest_path = dest_path.with_stem(f"{dest_path.stem}_dup")
-                    
-                    try:
-                        shutil.move(current_file, dest_path)
-                        stats["moved"] += 1
-                        if is_hindi: stats["hindi"] += 1
-                        else: stats["english"] += 1
-                    except: pass
-            print(f"  [CLEARED] {artist_name} -> {'Hindi' if is_hindi else 'English'}")
-        else:
+        if not artist_dir.is_dir():
+            continue
+
+        lang = _classify(artist_dir.name, hints)
+        if lang is None:
             stats["uncertain"] += 1
-            # print(f"  [UNCERTAIN] {artist_name}")
+            continue
 
-    # 3. Final Pruning
-    print("\n[CLEANUP] Pruning Audit_Needed...")
-    for root, dirs, files in os.walk(AUDIT_ROOT, topdown=False):
-        if not os.listdir(root):
-            try: os.rmdir(root)
-            except: pass
+        target_root = config.SORTED_ROOT / lang
+        dest_artist_dir = target_root / artist_dir.name
+        dest_artist_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"\n--- Master Sort Complete ---")
-    print(f"Cleared to Hindi:   {stats['hindi']}")
-    print(f"Cleared to English: {stats['english']}")
-    print(f"Total Files:        {stats['moved']}")
-    print(f"Remaining Uncertain Artists: {stats['uncertain']}")
+        # Flatten everything from the audit subtree into the artist root.
+        for root, _dirs, files in os.walk(artist_dir):
+            for file in files:
+                src = Path(root) / file
+                if src.suffix.lower() not in (config.AUDIO_EXTENSIONS | {".txt", ".jpg"}):
+                    continue
+                dst = dest_artist_dir / file
+                if dst.exists():
+                    dst = dst.with_stem(f"{dst.stem}_dup")
+                try:
+                    shutil.move(str(src), str(dst))
+                    stats["moved_files"] += 1
+                except Exception:  # noqa: BLE001
+                    pass
+
+        stats["classified"] += 1
+        print(f"  [{lang}] {artist_dir.name}")
+
+    # Prune any empty directories left behind.
+    for root, _dirs, _files in os.walk(AUDIT_ROOT, topdown=False):
+        try:
+            if not os.listdir(root):
+                os.rmdir(root)
+        except OSError:
+            pass
+
+    print(f"\nClassified artists : {stats['classified']}")
+    print(f"Files moved        : {stats['moved_files']}")
+    print(f"Uncertain artists  : {stats['uncertain']}")
+
 
 if __name__ == "__main__":
     master_audit_sort()

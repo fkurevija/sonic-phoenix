@@ -1,112 +1,171 @@
-# PHASE 3: Sorting & Organization
-# Purpose: Agentic Common Sense Sort for manual-map assisted sorting.
+"""
+=============================================================================
+Sonic Phoenix — Common Sense Sort (UTILITY)
+=============================================================================
+Status : UTILITY — non-destructive sibling of ``absolute_zero_sort.py``.
+         Classifies artist folders sitting in ``Audit_Needed`` using the
+         same language hint files, moves their audio into the matched
+         language bucket, then prunes empty folders but LEAVES the
+         Unidentified tree intact so the user can review whatever is
+         still unclassified.
+Run if : You've finished Phase 3 (``03A`` through ``03F``) and want a
+         safe mid-pipeline sweep of ``Audit_Needed`` before you commit
+         to ``absolute_zero_sort.py``'s destructive finish.
 
+Difference vs. absolute_zero_sort.py
+------------------------------------
+- common_sense_sort (this file) moves what it can and STOPS. The
+  ``Audit_Needed`` tree is pruned of empty directories but
+  ``Unidentified/`` itself remains.
+- absolute_zero_sort moves what it can and then ``rmtree``s the entire
+  Unidentified tree, losing anything that was not classified.
+
+So the recommended workflow is: run this script first, inspect whatever
+is left under ``Audit_Needed/``, tune your hint files until you're happy,
+THEN run absolute_zero_sort as the nuclear finale.
+
+Hint file format
+----------------
+Same as ``absolute_zero_sort.py`` / ``03D_titanium_resort.py``: one JSON
+file per language under ``config/language_hints/<Language>.json``
+containing ``artists`` (substring list) and optional ``keywords``. See
+the docstring of ``absolute_zero_sort.py`` for the full schema.
+
+Language-agnostic
+-----------------
+No hardcoded language names. The filename of each hint file (minus
+``.json``) becomes the target folder name under ``SORTED_ROOT``.
+=============================================================================
+"""
+
+from __future__ import annotations
+
+import json
 import os
 import shutil
+from dataclasses import dataclass, field
 from pathlib import Path
 
-# Configuration
-SORTED_ROOT = Path(r"t:\Music\Sorted")
-AUDID_ROOT = SORTED_ROOT / "Unidentified" / "Audit_Needed"
-ENGLISH_ROOT = SORTED_ROOT / "English"
-HINDI_ROOT = SORTED_ROOT / "Hindi"
+import config
 
-# Manual "Common Sense" Map for Hindi/Punjabi Artists in the Audit List
-HINDI_LIST = {
-    "Aasma Group", "Abhijeet", "Abhijeet Sawant & Biddu", "Aima Baig", "Akriti Kakar & Shahid Mallya", 
-    "Alisha Chinai et al", "Ameen Sayani", "Amir Jamal", "Amitabh Bhattacharya & Anusha Mani", "Amrinder Gill", 
-    "Anand Raj Anand et al", "Anuradha Paudwal", "Bali Brahmbhatt", "Bally Sagoo", 
-    "Bally Sagoo, Bela Sulakhe, MC Chan & Vandana Prohra", "Bappi Lahiri", "Bappi Lahiri & Anuradha Paudwal", 
-    "Bappi Lahiri & Nandu Bhende", "Benny Dayal et al", "Bhavatharini & Shravan", "Bohemia & Sha One", 
-    "Bombay Rockers", "Chaitali, Debashish Dasgupta & Jojo", "Chinmayi Sripada & Gopi Sundar", "Chithra & KK", 
-    "Chitra", "Clinton Cerejo et al", "Craig Pruess", "Daler Mehndi", "Daler Mehndi & Sudesh Bhonsle", 
-    "Daler Mehndi, Ramya Behara, Sanjeev Chimmalgi & Manoj Muntashir", "Deep Bajwa", "Des Raj Lachkani", 
-    "Dr Zeus, Master Rakesh, Shortie & Deepti", "Falguni Pathak", "Gurdas Maan, Anuradha Paudwal, Daler Mehndi & Bhushan Dua", 
-    "Harry Anand", "Hema Sardesai & Malaysia Vasudevan", "Hemlata et al", "Ilaiyaraaja & K. J. Yesudas", 
-    "Ilaiyaraaja & Suresh Wadkar", "Jatin-Lalit et al", "Jawad Ahmed, Sharib Toshi & Alia Bhatt", "Jaz Dhami", 
-    "Jazzy B", "Jubin Nautiyal & Palak Muchhal", "Junoon", "K. Mohan & Yashita Sharma", "K.S. Chithra & KK", 
-    "KK", "KK & Goldeyy", "KK & Hema Sardesai", "KK & Jayesh Gandhi", "KK & Salim Merchant", "KK & Shilpa Rao", 
-    "KK et al", "KK, Dj A-Myth & DJ Kiran", "KK, Harris Jayaraj & Sameer", "Kaala Bhairava", 
-    "Kaala Bhairava & Manoj Muntashir", "Kavita Krishnamurthy", "Kavita Subrahmanyam", "Kay Kay", "Khaled", 
-    "Kshitij & Shilpa Rao", "Kshitij Tarey & Chinmayi Sripada", "Kshitij Tarey, Saim Bhat & Mithoon", 
-    "M.M. Kareem & K.S. Chithra", "M.M. Keeravani", "Mamta Sharma et al", "Masala Mix", "Megha Sriram", 
-    "Midival Punditz", "Mithoon", "Monty Sharma & Parthiv Gohil", "Monty Sharma & Shail Hada", "Nikhil D'Souza et al", 
-    "Panjabi Hit Squad", "Panjabi MC", "Pankaj Udhas", "Pramit", "Pranay M. Rijia & KK", 
-    "Priyanka Chopra & Farhan Akhtar", "Qadir", "RDB", "Raftaar & Payal Dev", "Raghubir Yadav & Bhadwai Village Mandali", 
-    "Rajesh Roshan et al", "Rap Robert Bob Omulo, Salim Merchant & Shweta Pandit", "Rekha Bhardwaj", "Richa Sharma", 
-    "Rishi Rich", "Roop Johrie", "Runa", "S.P. Balasubrahmanyam & Jonita Gandhi", "Sachin-Jigar et al", 
-    "Sachin-Jigar, Varun Dhawan & D Soldierz", "Salim Merchant", "Salim Merchant & Salim-Sulaiman", 
-    "Salim Merchant et al", "Salim-Sulaiman et al", "Sapna", "Shilpa Rao", "Shravan", "Shruti Pathak & Naresh Kamath", 
-    "Shruti Pathak & Salim Merchant", "Silk Route", "Soham, Rana Mazumdar & Ashish Pandit", "Srinivas", 
-    "Sukhbir, Ikka & Abhijit Vaghani", "Sukshinder Shinda", "Suresh Wadkar et al", "Tanishk Bagchi et al", 
-    "Tanishk-Vayu et al", "Taz (Stereo Nation)", "Udit Narayan", "Udit Narayan & Alka Yagnik", 
-    "Udit Narayan & K.S. Chithra", "Udit Narayan & Sadhana Sargam", "Udit Narayan & Shreya Ghoshal", 
-    "Udit Narayan, Alka Yagnik & Sapna Awasthi", "Udit Narayan, Hariharan & Kailash Kher", 
-    "Udit Narayan, Mahalaxmi & Altaf Raja", "Udit Narayan, Prashant Samaddar & Alka Yagnik", "Udesh Indula", 
-    "Upendra Verma", "Usha Uthup et al", "Ustad Sultan Khan & K.S. Chithra", "Vaishali", "Vaishali Samant", 
-    "Various Artists Feat", "Veronica Mehta", "Veronica Mehta & Juggy D", "Vijay Benedict", "Vinod Rathod & Alka Yagnik", 
-    "Vishal & Shekhar & Benny Dayal", "Vishal & Shekhar & Shankar Mahadevan", "Vishal & Shekhar & Vishal Dadlani", 
-    "Vishal & Shekhar et al", "Vishal & Shekhar, Kunal Ganjawala & Vasundhara Das", 
-    "Vishal & Shekhar, Vishal Dadlani, Shalmali Kholgade, Isheeta & Badshah", "Vishal Bhardwaj & Shreya Ghoshal", 
-    "Vishal Bhardwaj & Sunidhi Chauhan", "Vishal Dadlani", "Vishal Dadlani & Dominique Cerejo", 
-    "Vishal Dadlani & Hamsika Iyer", "Vishal Dadlani et al", "Wajid & Amrita Kak", 
-    "Wajid, Master Saleem & Shabab Sabri", "Wajid, Sunidhi Chauhan & Suzanne D'Mello", "Wes", 
-    "Yo Yo Honey Singh", "Yo Yo Honey Singh & Neha Kakkar", "Yo Yo Honey Singh & Nehu Kakkar", 
-    "Yo Yo Honey Singh et al", "Zaar & Dev", "Zeb & Alia Bhatt", "ishQ Bector"
-}
+HINTS_DIR = config._REPO_DIR / "config" / "language_hints"
+AUDIT_ROOT = config.UNIDENTIFIED_DIR / "Audit_Needed"
 
-def common_sense_sort():
-    print("--- Phase 13.4: Agentic Common Sense Sort Started ---")
-    
-    stats = {"hindi": 0, "english": 0, "moved": 0}
-    
-    if not AUDID_ROOT.exists():
-        print("Audit root not found.")
+MOVE_EXTENSIONS = {".mp3", ".flac", ".m4a", ".txt"}
+
+
+@dataclass
+class LanguageProfile:
+    name: str
+    artists: list[str] = field(default_factory=list)
+    keywords: list[str] = field(default_factory=list)
+
+
+def _load_profiles() -> list[LanguageProfile]:
+    profiles: list[LanguageProfile] = []
+    if not HINTS_DIR.exists():
+        return profiles
+    for path in sorted(HINTS_DIR.glob("*.json")):
+        if path.parent.name == "examples":
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            print(f"[warn] bad hint file: {path}")
+            continue
+        prof = LanguageProfile(name=path.stem)
+        if isinstance(raw, list):
+            prof.artists = [str(x).lower() for x in raw if x]
+        elif isinstance(raw, dict):
+            prof.artists = [str(x).lower() for x in raw.get("artists", [])]
+            prof.keywords = [str(x).lower() for x in raw.get("keywords", [])]
+        profiles.append(prof)
+    return profiles
+
+
+def _classify(artist_name: str, profiles: list[LanguageProfile]) -> str | None:
+    lower = artist_name.lower()
+    for prof in profiles:
+        for needle in prof.artists:
+            if needle and needle in lower:
+                return prof.name
+        for kw in prof.keywords:
+            if kw and kw in lower:
+                return prof.name
+    return None
+
+
+def common_sense_sort() -> None:
+    print("--- Common Sense Sort: hint-driven Audit_Needed sweep ---")
+    config.require_music_root()
+    config.ensure_dirs()
+
+    if not AUDIT_ROOT.exists():
+        print(f"[info] nothing to do — {AUDIT_ROOT} does not exist")
         return
 
-    # Process every artist folder in Audit_Needed
-    for artist_dir in AUDID_ROOT.iterdir():
-        if not artist_dir.is_dir(): continue
-        
+    profiles = _load_profiles()
+    if not profiles:
+        print(
+            f"[warn] no language hint files under {HINTS_DIR}. Skipping.\n"
+            f"       Add <Language>.json files and re-run."
+        )
+        return
+
+    per_language: dict[str, int] = {}
+    total_moved = 0
+    unclassified = 0
+
+    for artist_dir in AUDIT_ROOT.iterdir():
+        if not artist_dir.is_dir():
+            continue
         artist_name = artist_dir.name
-        
-        # 1. Determine Target
-        is_hindi = artist_name in HINDI_LIST
-        target_root = HINDI_ROOT if is_hindi else ENGLISH_ROOT
-        
-        target_artist_dir = target_root / artist_name
-        target_artist_dir.mkdir(exist_ok=True)
-        
-        # 2. Iterate and Move (Flattening)
-        # Walk and collect all music files
-        for root, dirs, files in os.walk(artist_dir):
+        target_lang = _classify(artist_name, profiles)
+        if target_lang is None:
+            unclassified += 1
+            continue
+
+        dest_artist_dir = config.SORTED_ROOT / target_lang / artist_name
+        dest_artist_dir.mkdir(parents=True, exist_ok=True)
+
+        moved_here = 0
+        for root, _dirs, files in os.walk(artist_dir):
             for file in files:
                 current_file = Path(root) / file
-                if current_file.suffix.lower() not in {'.mp3', '.flac', '.m4a', '.txt'}: continue
-                
-                dest_path = target_artist_dir / file
+                if current_file.suffix.lower() not in MOVE_EXTENSIONS:
+                    continue
+                dest_path = dest_artist_dir / file
                 if dest_path.exists():
                     dest_path = dest_path.with_stem(f"{dest_path.stem}_dup")
-                
                 try:
-                    shutil.move(current_file, dest_path)
-                    stats["moved"] += 1
-                    if is_hindi: stats["hindi"] += 1
-                    else: stats["english"] += 1
-                except Exception as e:
-                    print(f"  [ERROR] {artist_name}/{file}: {e}")
+                    shutil.move(str(current_file), str(dest_path))
+                    moved_here += 1
+                except OSError as exc:
+                    print(f"  [error] {artist_name}/{file}: {exc}")
 
-    # 3. Final Pruning
-    print("\n[CLEANUP] Pruning Audit_Needed...")
-    for root, dirs, files in os.walk(AUDID_ROOT, topdown=False):
-        if not os.listdir(root):
-            try: os.rmdir(root)
-            except: pass
+        total_moved += moved_here
+        per_language[target_lang] = per_language.get(target_lang, 0) + moved_here
+        print(f"  [sort] {artist_name} → {target_lang} ({moved_here} files)")
 
-    print(f"\n--- Common Sense Sort Complete ---")
-    print(f"Moved to Hindi:   {stats['hindi']}")
-    print(f"Moved to English: {stats['english']}")
-    print(f"Total Files:      {stats['moved']}")
+    # Non-destructive prune: remove empty directories left behind under
+    # Audit_Needed. Never touches Audit_Needed itself or its parent.
+    print("\n[cleanup] pruning empty directories under Audit_Needed...")
+    for root, _dirs, _files in os.walk(AUDIT_ROOT, topdown=False):
+        root_path = Path(root)
+        if root_path == AUDIT_ROOT:
+            continue
+        try:
+            if not any(root_path.iterdir()):
+                root_path.rmdir()
+        except OSError:
+            pass
+
+    print("\n--- Common Sense Sort complete ---")
+    for lang, count in sorted(per_language.items()):
+        print(f"  {lang:>15}: {count}")
+    print(f"  {'total moved':>15}: {total_moved}")
+    print(f"  {'unclassified':>15}: {unclassified}")
+
 
 if __name__ == "__main__":
     common_sense_sort()

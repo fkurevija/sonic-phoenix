@@ -1,0 +1,48 @@
+{
+    "_comment": "Optional genre hint map consumed by 05C_confidence_auditor.py. Maps a language folder name to a list of lowercased genre substrings that are expected to appear in ID3 tags of files CORRECTLY classified into that language. A file tagged with a genre on the 'right' language's list scores +1 confidence; a file tagged with a genre from a DIFFERENT language scores -1. Used purely to rank audit candidates — never to move files.",
+    "English": [
+        "rock",
+        "pop",
+        "hip hop",
+        "hip-hop",
+        "rap",
+        "r&b",
+        "soul",
+        "indie",
+        "country",
+        "folk",
+        "metal",
+        "electronic",
+        "house",
+        "techno",
+        "dance",
+        "jazz",
+        "blues",
+        "classical"
+    ],
+    "Hindi": [
+        "bollywood",
+        "hindi",
+        "indipop",
+        "filmi",
+        "bhangra",
+        "punjabi",
+        "qawwali",
+        "ghazal",
+        "sufi",
+        "indian classical",
+        "carnatic",
+        "hindustani"
+    ],
+    "Spanish": [
+        "latin",
+        "latino",
+        "reggaeton",
+        "salsa",
+        "bachata",
+        "cumbia",
+        "flamenco",
+        "tango",
+        "bolero"
+    ]
+}

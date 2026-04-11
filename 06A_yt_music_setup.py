@@ -1,92 +1,105 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 6A: YouTube Music auth setup (HISTORICAL)
 =============================================================================
-Phase       : Phase 6: Web APIs
-Script Name : yt_music_setup.py
-Status      : HISTORICAL EVOLUTION
-Description : Early attempt to map the library to YouTube Music instead of Spotify.
+Status : HISTORICAL — early experiment with using YouTube Music as the
+         streaming target instead of Spotify. The Spotify path (06B–06E)
+         turned out to be more reliable for the kind of bulk-sync we
+         needed, so this script is no longer part of the main pipeline.
+Run if : You prefer YouTube Music over Spotify and want a starting point
+         for building a YT-side sync engine.
 
-Use this script as a technical reference for the engineering blog post.
+What it does
+------------
+Initialises ``ytmusicapi`` using the *Browser Header* authentication
+flow (OAuth requires a Google Cloud project — Browser Header is much
+simpler for personal scripts). The flow is:
+
+1. Open ``music.youtube.com`` in your browser, log in.
+2. Open DevTools → Network tab, filter for ``/browse``.
+3. Right-click any matching request → Copy → "Copy as fetch" or
+   "Copy Request Headers".
+4. Paste the copied block into this script when prompted.
+5. ``ytmusicapi.setup()`` parses the headers and writes a usable
+   credential file to ``DATA_DIR / browser.json``.
+
+The script then re-authenticates using the saved file and prints the
+number of playlists in your library as a smoke test.
+
+Dependencies
+------------
+- ytmusicapi  (``pip install ytmusicapi``)
+
+This is the only Sonic Phoenix script that depends on ``ytmusicapi``,
+so it is left as an optional install — see requirements.txt.
 =============================================================================
 """
 
-# PHASE 6: YouTube Music Synchronization (Internal Phase 15.1)
-# Purpose: Initialize ytmusicapi and complete Browser authentication.
+from __future__ import annotations
 
-import os
-import json
-from pathlib import Path
-from ytmusicapi import YTMusic
-import ytmusicapi
+import config
 
-# Configuration
-MUSIC_ROOT = Path(r"t:\Music")
-DATA_DIR = MUSIC_ROOT / ".data"
-AUTH_FILE = DATA_DIR / "browser.json"
+AUTH_FILE = config.DATA_DIR / "browser.json"
 
-def setup_youtube_music_auth():
-    """
-    Sets up YouTube Music authentication using the Browser Header method.
-    As of November 2024, OAuth requires a Google Cloud project, making the 
-    Browser method significantly easier for personal scripts.
-    """
-    print("--- Phase 15.1: YouTube Music Authentication Setup ---")
-    
-    # Ensure data directory exists
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    
+
+def setup_youtube_music_auth() -> None:
+    print("--- Phase 6A: YouTube Music authentication ---")
+    config.require_music_root()
+    config.ensure_dirs()
+
+    try:
+        import ytmusicapi
+        from ytmusicapi import YTMusic
+    except ImportError:
+        print(
+            "[error] ytmusicapi not installed.\n"
+            "        pip install ytmusicapi"
+        )
+        return
+
     if AUTH_FILE.exists():
-        print(f"Auth file already exists at: {AUTH_FILE}")
-        print("Testing authentication...")
+        print(f"[info] using existing auth at {AUTH_FILE}")
         try:
             ytmusic = YTMusic(str(AUTH_FILE))
-            # Test a simple call to verify authentication
             playlists = ytmusic.get_library_playlists()
-            print(f"Authentication Successful! Found {len(playlists)} playlists in your library.")
+            print(f"[ok] authenticated; {len(playlists)} playlists in library.")
             return
-        except Exception as e:
-            print(f"Authentication failed: {e}")
-            print("To re-authenticate, please delete browser.json and run this script again.")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[error] auth failed: {exc}")
+            print("        Delete browser.json and re-run to start over.")
             return
 
-    print("No existing Auth tokens found. Starting Browser setup...")
-    print("\nFollow these EXACT instructions to get your browser headers:")
-    print("1. Open Chrome/Edge or Firefox.")
-    print("2. Go to https://music.youtube.com and log in.")
-    print("3. Press F12 or Ctrl+Shift+I to open Developer Tools, and navigate to the 'Network' tab.")
-    print("4. In the 'Filter' or 'Search' box for Network, type '/browse'.")
-    print("5. Interact with the website (e.g., click 'Library' at the top) until a request appears in the list.")
-    print("6. Right-click the request.")
-    print("   - On Chrome/Edge: Select 'Copy' -> 'Copy as fetch' (or 'Copy as cURL').")
-    print("   - On Firefox: Select 'Copy' -> 'Copy Request Headers'.")
-    print("7. You will paste this below.")
-    print("\nIMPORTANT: It might be a large block of text. Just paste everything here and press ENTER twice.")
-    
-    # Multi-line input collection
-    print("PASTE HEADERS NOW (press Enter twice when done):")
-    lines = []
+    print(
+        "\nNo existing tokens found. Follow these steps to grab the headers:\n"
+        "  1. Open Chrome/Edge/Firefox\n"
+        "  2. Go to https://music.youtube.com and log in\n"
+        "  3. Open DevTools (F12) → Network tab\n"
+        "  4. Filter for '/browse'\n"
+        "  5. Click 'Library' in the YT Music UI to trigger a request\n"
+        "  6. Right-click the request → Copy → Copy as fetch (or Headers)\n"
+        "  7. Paste the entire blob below and press Enter twice when done\n"
+    )
+
+    lines: list[str] = []
+    print("PASTE HEADERS NOW (press Enter twice to finish):")
     while True:
         line = input()
-        if not line.strip() and lines:  # Break on empty line if we already have content
+        if not line.strip() and lines:
             break
         lines.append(line)
-        
     raw_headers = "\n".join(lines)
-    
+
     try:
-        # Pass the raw copied fetch/curl to ytmusicapi to parse
         ytmusicapi.setup(filepath=str(AUTH_FILE), headers_raw=raw_headers)
-        print(f"\nSuccessfully generated credentials and saved to: {AUTH_FILE}")
-        print("You can now run the YT sync scripts!")
-        
-        # Test it immediately
+        print(f"\n[ok] credentials saved to {AUTH_FILE}")
+
         ytmusic = YTMusic(str(AUTH_FILE))
         playlists = ytmusic.get_library_playlists()
-        print(f"Verification Successful! Found {len(playlists)} playlists.")
-    except Exception as e:
-        print(f"\nError during setup: {e}")
-        print("Make sure you copied the correct request from the Network tab.")
+        print(f"[verify] {len(playlists)} playlists found.")
+    except Exception as exc:  # noqa: BLE001
+        print(f"\n[error] setup failed: {exc}")
+        print("        Make sure you copied a /browse request from the Network tab.")
+
 
 if __name__ == "__main__":
     setup_youtube_music_auth()

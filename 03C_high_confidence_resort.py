@@ -1,176 +1,194 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 3C: Genre-weighted language re-sort (HISTORICAL)
 =============================================================================
-Phase       : Phase 3: Hierarchical Audit
-Script Name : high_confidence_resort.py
-Status      : HISTORICAL EVOLUTION
-Description : Re-evaluating low-confidence tracks against the established JSON catalog.
+Status : HISTORICAL — was the Hindi-vs-English disambiguator in the original
+         project. Kept for reference and as a template you can adapt to any
+         two-language split.
+Run if : You have a language folder that you think contains artists from
+         another language (e.g. Bollywood artists accidentally sorted into
+         ``English`` because their names are Latin-script).
 
-Use this script as a technical reference for the engineering blog post.
+What it does
+------------
+For every artist folder inside ``--source`` (default: ``English``):
+
+1. Query the iTunes Search API for that artist and read the primary genre.
+2. If the genre contains any keyword from ``--genres``, conclude the artist
+   belongs in ``--target`` instead and move all their tracks there.
+3. Fall back to NLP language detection on the track's ``.txt`` lyric
+   sidecar if iTunes returns nothing useful.
+
+Results are cached in
+``<DATA_DIR>/artist_identity_cache.json`` so repeat runs are cheap.
+
+CLI
+---
+    python 03C_high_confidence_resort.py \
+        --source English \
+        --target Hindi  \
+        --genres bollywood,indian,ghazal,filmi,sufi,bhangra,punjabi
+
+Both ``--source`` and ``--target`` name language folders under
+``SORTED_ROOT``. The default values replicate the original Hindi/English
+behaviour of the project.
 =============================================================================
 """
 
-# PHASE 3: Sorting & Organization (Internal Phase 13.2)
-# Purpose: Cache-Powered Re-Sorting to differentiate between English and Hindi libraries.
-#
-# TECHNIQUES APPLIED:
-# 1. Genre-Weighted Confidence Scoring: Uses the iTunes API to fetch the primary genre 
-#    of an artist and checks it against a high-probability "Hindi Genre" set (Bollywood, 
-#    Ghazal, etc.), assigning a linguistic classification with quantifiable confidence.
-# 2. NLP Lyric Cross-Validation: For tracks with unknown or ambiguous genres, the system 
-#    analyzes the first 500 characters of the associated .txt lyric file using 
-#    'langdetect' to confirm the actual language of the audio content.
-# 3. Persistent Identity Caching: Stores confirmed artist-to-language mappings in 
-#    'artist_identity_cache.json' to minimize API calls and ensure consistent sorting 
-#    across future sessions.
+from __future__ import annotations
 
-import os
+import argparse
 import json
-import urllib.request
+import os
 import urllib.parse
-import time
+import urllib.request
 from pathlib import Path
-from langdetect import detect, DetectorFactory
 
-# Set seed for consistent language detection
+from langdetect import DetectorFactory, detect
+
+import config
+
 DetectorFactory.seed = 0
 
-# Configuration
-SORTED_ROOT = Path(r"t:\Music\Sorted")
-DATA_DIR = SORTED_ROOT.parent / ".data"
-ENGLISH_ROOT = SORTED_ROOT / "English"
-HINDI_ROOT = SORTED_ROOT / "Hindi"
-CACHE_FILE = DATA_DIR / "artist_identity_cache.json"
+CACHE_FILE = config.DATA_DIR / "artist_identity_cache.json"
 
-# High-Confidence Keywords
-HINDI_GENRES = {"bollywood", "indian", "world", "indian classical", "ghazal", "filmi", "sufi", "bhangra", "punjabi"}
+# Language codes langdetect might return for the "target" split.
+# Tuned for the default Hindi target — override on the CLI if you're using
+# this for a different language pair.
+TARGET_LANG_CODES = {"hi", "pa", "ur"}
 
-# Pre-extracted confirmed Hindi artists from previous run
-HINDI_CONFIRMED = {
-    "Aadesh Shrivastava et al", "Abhijeet", "Amir Jamal", "Amrinder Gill", "Anaida", "Anand Raj Anand", 
-    "Anu Malik & Neeraj Shridhar", "Anusha Mani", "Armaan Malik", "Arvinder Singh", "Asha Bhosle", "Aslam", 
-    "Ayushmann Khurrana", "Benny Dayal", "Bhupinder Singh", "Craig Pruess", "DJ Sanj", "Ganesh Hegde", 
-    "Ghulam Ali", "Himesh Reshammiya", "Himesh Reshammiya, Krishna & Ahir", "Ilaiyaraaja & K. J. Yesudas", 
-    "Indian Ocean", "Jasleen Royal", "Jassi Sidhu", "Jatin-Lalit", "Jawad Ahmad", "Jaz Dhami", "Jazzy B", 
-    "Jigar Saraiya & Priya Saraiya", "Kamaal Khan", "Khaled", "Kishore Kumar & Asha Bhosle", "Kumar Sanu", 
-    "Kumar Sanu & Kavita Krishnamurthy", "Kumar Sanu, Nadeem Shravan & Sameer", "Lucky Ali", "Mika Singh", 
-    "Mohd. Rafi & Chorus", "Neeraj Shridhar", "Nitin Bali", "Palak Muchhal", "Panjabi Hit Squad", 
-    "Partners In Rhyme", "R.D. Burman", "Rabbi Shergill", "Rani Randeep", "Rashid Ali", "Rashid Khan", 
-    "Ravi Shankar", "RDB", "Remo Fernandes", "Robert Uhlmarash", "Satinath Mukhopadhyay", "Shaan", 
-    "Shaan & Kailash Kher", "Shaan & Vishal & Shekhar", "Shailendra Singh", "Shefali Alvares", "Sukhbir", 
-    "Sukriti Kakar & Siddharth Mahadevan", "Sultana & Jyoti Nooran", "Te Vaka", "Wes", "Yo Yo Honey Singh", 
-    "Yo Yo Honey Singh et al", "Arijit Singh", "Shreya Ghoshal", "Shankar Ehsaan Loy", "Mohit Chauhan"
-}
 
-artist_cache = {}
-
-def load_cache():
+def load_cache() -> dict:
     if CACHE_FILE.exists():
-        with open(CACHE_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    return {name: "bollywood" for name in HINDI_CONFIRMED}
+        try:
+            with open(CACHE_FILE, "r", encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {}
 
-def save_cache(cache):
-    with open(CACHE_FILE, 'w', encoding='utf-8') as f:
-        json.dump(cache, f, indent=4)
 
-def get_itunes_genre(artist):
-    if artist in artist_cache:
-        return artist_cache[artist]
-    
+def save_cache(cache: dict) -> None:
+    config.ensure_dirs()
+    with open(CACHE_FILE, "w", encoding="utf-8") as fh:
+        json.dump(cache, fh, indent=4)
+
+
+def get_itunes_genre(artist: str, cache: dict) -> str:
+    """Look up an artist's primary iTunes genre, with local caching."""
+    if artist in cache:
+        return cache[artist]
     try:
-        url = f"https://itunes.apple.com/search?term={urllib.parse.quote(artist)}&entity=musicArtist&limit=1"
-        with urllib.request.urlopen(url) as response:
-            data = json.loads(response.read().decode())
-            if data['resultCount'] > 0:
-                genre = data['results'][0].get('primaryGenreName', 'Unknown').lower()
-                artist_cache[artist] = genre
-                return genre
-    except: pass
-    artist_cache[artist] = "unknown"
+        url = (
+            "https://itunes.apple.com/search?"
+            f"term={urllib.parse.quote(artist)}&entity=musicArtist&limit=1"
+        )
+        with urllib.request.urlopen(url, timeout=config.NETWORK_TIMEOUT_SECONDS) as resp:
+            data = json.loads(resp.read().decode())
+        if data.get("resultCount", 0) > 0:
+            genre = data["results"][0].get("primaryGenreName", "Unknown").lower()
+            cache[artist] = genre
+            return genre
+    except Exception:  # noqa: BLE001 — network failures → treat as unknown
+        pass
+    cache[artist] = "unknown"
     return "unknown"
 
-def audit_and_resort():
-    global artist_cache
-    print("--- Phase 13.2: Cache-Powered Re-Sorting Started ---")
-    
-    artist_cache = load_cache()
-    
-    if not ENGLISH_ROOT.exists():
-        print("Error: English folder not found.")
+
+def audit_and_resort(source: str, target: str, genre_keywords: set[str]) -> None:
+    source_root = config.SORTED_ROOT / source
+    target_root = config.SORTED_ROOT / target
+
+    if not source_root.exists():
+        print(f"[error] {source_root} not found.")
         return
 
-    stats = {"moved_to_hindi": 0, "stayed_english": 0}
-    HINDI_ROOT.mkdir(exist_ok=True)
+    target_root.mkdir(parents=True, exist_ok=True)
+    cache = load_cache()
+    stats = {"moved_tracks": 0, "classified_artists": 0}
 
-    # Process English folder
-    for artist_dir in ENGLISH_ROOT.iterdir():
-        if not artist_dir.is_dir(): continue
-        
+    print(f"--- Phase 3C: {source} → {target} re-sort ---")
+    print(f"Genre keywords: {sorted(genre_keywords)}")
+
+    for artist_dir in source_root.iterdir():
+        if not artist_dir.is_dir():
+            continue
+
         artist_name = artist_dir.name
-        
-        # Check cache/keywords
-        genre = artist_cache.get(artist_name, get_itunes_genre(artist_name))
-        is_hindi = any(g in genre.lower() for g in HINDI_GENRES) or artist_name in HINDI_CONFIRMED
-        
-        final_target_lang = HINDI_ROOT if is_hindi else ENGLISH_ROOT
-        
-        print(f"[AUDIT] {artist_name} ({genre}) -> {'Hindi' if is_hindi else 'English'}")
-        
-        # Walk Artist contents
-        items = list(artist_dir.iterdir())
-        for item in items:
-            files_to_process = []
-            if item.is_file(): files_to_process.append(item)
-            elif item.is_dir(): files_to_process.extend([f for f in item.iterdir() if f.is_file()])
+        genre = get_itunes_genre(artist_name, cache)
+        is_target = any(g in genre.lower() for g in genre_keywords)
+        print(f"  [{genre}] {artist_name} → {'TARGET' if is_target else 'keep'}")
+        if is_target:
+            stats["classified_artists"] += 1
 
-            for file in files_to_process:
-                if file.suffix.lower() not in {'.mp3', '.flac', '.m4a'}: continue
-                
-                # Double-check with lyrics if available
-                track_is_hindi = is_hindi
-                lyric_file = file.with_suffix('.txt')
-                if not track_is_hindi and lyric_file.exists():
-                    try:
-                        with open(lyric_file, 'r', encoding='utf-8') as f:
-                            text = f.read()[:500]
-                        if len(text) > 20:
-                            top_lang = detect(text)
-                            if top_lang in ['hi', 'pa', 'ur']:
-                                track_is_hindi = True
-                                print(f"  [LYRIC MATCH] {file.name} -> Hindi")
-                    except: pass
+        # Walk the artist subtree.
+        for item in list(artist_dir.rglob("*")):
+            if not item.is_file():
+                continue
+            if item.suffix.lower() not in config.AUDIO_EXTENSIONS:
+                continue
 
-                dest_lang = HINDI_ROOT if track_is_hindi else ENGLISH_ROOT
-                dest_artist_dir = dest_lang / artist_name
-                dest_artist_dir.mkdir(exist_ok=True)
-                dest_path = dest_artist_dir / file.name
+            track_is_target = is_target
 
-                if dest_path != file:
-                    try:
-                        if dest_path.exists(): dest_path = dest_path.with_stem(f"{dest_path.stem}_dup")
-                        os.replace(file, dest_path)
-                        if lyric_file.exists():
-                            os.replace(lyric_file, dest_path.with_suffix('.txt'))
-                        
-                        if dest_lang == HINDI_ROOT:
-                            stats["moved_to_hindi"] += 1
-                            print(f"  [MOVE] -> Hindi: {file.name}")
-                    except Exception as e:
-                        print(f"  [ERROR] {e}")
+            # Confirm via lyric sidecar if present.
+            lyric_file = item.with_suffix(".txt")
+            if not track_is_target and lyric_file.exists():
+                try:
+                    text = lyric_file.read_text(encoding="utf-8", errors="ignore")[:500]
+                    if len(text) > 20:
+                        if detect(text) in TARGET_LANG_CODES:
+                            track_is_target = True
+                            print(f"    [LYRIC] {item.name} → TARGET")
+                except Exception:  # noqa: BLE001
+                    pass
 
-    save_cache(artist_cache)
-    
-    # Prune
-    print("\n[CLEANUP] Pruning empty folders...")
-    for root, dirs, files in os.walk(SORTED_ROOT, topdown=False):
-        if not os.listdir(root):
-            try: os.rmdir(root)
-            except: pass
+            if not track_is_target:
+                continue
 
-    print(f"\n--- Re-Sorting Complete ---")
-    print(f"Moved to Hindi:   {stats['moved_to_hindi']}")
+            dest_artist_dir = target_root / artist_name
+            dest_artist_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_artist_dir / item.name
+            if dest.exists():
+                dest = dest.with_stem(f"{dest.stem}_dup")
+            try:
+                os.replace(item, dest)
+                if lyric_file.exists():
+                    os.replace(lyric_file, dest.with_suffix(".txt"))
+                stats["moved_tracks"] += 1
+            except Exception as exc:  # noqa: BLE001
+                print(f"    [err] {exc}")
+
+    save_cache(cache)
+
+    # Prune empty directories under SORTED_ROOT.
+    for root, _dirs, _files in os.walk(config.SORTED_ROOT, topdown=False):
+        try:
+            if not os.listdir(root):
+                os.rmdir(root)
+        except OSError:
+            pass
+
+    print(f"\nClassified artists : {stats['classified_artists']}")
+    print(f"Tracks moved       : {stats['moved_tracks']}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Phase 3C re-sort")
+    parser.add_argument("--source", default="English", help="Source language folder")
+    parser.add_argument("--target", default="Hindi", help="Target language folder")
+    parser.add_argument(
+        "--genres",
+        default="bollywood,indian,ghazal,filmi,sufi,bhangra,punjabi",
+        help="Comma-separated genre keywords that mark a track as belonging to --target",
+    )
+    args = parser.parse_args()
+
+    config.require_music_root()
+    config.ensure_dirs()
+
+    keywords = {g.strip().lower() for g in args.genres.split(",") if g.strip()}
+    audit_and_resort(args.source, args.target, keywords)
+
 
 if __name__ == "__main__":
-    audit_and_resort()
+    main()

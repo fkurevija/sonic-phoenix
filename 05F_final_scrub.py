@@ -1,106 +1,126 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 5F: Nuclear scrub of non-music remnants
 =============================================================================
-Phase       : Phase 5: Cleaning
-Script Name : final_scrub.py
-Status      : HISTORICAL EVOLUTION
-Description : Removing dead empty folders.
+Status : DESTRUCTIVE UTILITY — DELETES files outside ``SORTED_ROOT``.
+         Read this header completely before running. The script never
+         touches anything inside ``SORTED_ROOT`` or the safe-listed
+         project directories, but EVERYTHING else under ``MUSIC_ROOT``
+         is fair game.
+Run if : Phase 1–4 have moved every track you care about into
+         ``SORTED_ROOT``, and you want to delete the leftover scaffolding
+         (cdrip nfos, m3u playlists, .db files, orphan jpegs, etc.).
 
-Use this script as a technical reference for the engineering blog post.
+What it deletes
+---------------
+- Files with a "garbage" extension:
+  ``.db .ini .nfo .m3u .txt .html .pdf .log .sfv .md5 .cue .dat .bc!``
+- Files whose lower-cased name appears in
+  ``Thumbs.db / desktop.ini / albumartsmall.jpg / folder.jpg / albumart.pamp``
+- Any image file (``.jpg .jpeg .png .bmp .gif``) — at this stage in the
+  pipeline the Art Decorator (Phase 4E/4F) has already migrated everything
+  worth keeping into ``SORTED_ROOT``, so anything left in the source tree
+  is by definition surplus.
+- Fragment files: ``.dat .piece_part .!ut``
+
+What it does NOT delete
+-----------------------
+- Anything inside ``SORTED_ROOT``
+- Anything inside any folder listed in ``SKIP_DIRNAMES`` (sonic-phoenix,
+  .data, .venv, ffmpeg, Duplicates_Staging, etc.)
+- Audio files (``.mp3 .flac .m4a .wav .ogg ...``) — if you still have
+  loose audio outside ``SORTED_ROOT`` you should run Phase 5G/5H first.
+
+After deleting files, it tries to ``rmdir`` each folder bottom-up.
+Folders that still have unrecognised content are reported as
+``[STUBBORN]`` so you can investigate manually.
+
+THIS IS AN IRREVERSIBLE OPERATION. There is no dry-run flag. Move the
+``MUSIC_ROOT`` somewhere safe (or run on a snapshot) if you are nervous.
 =============================================================================
 """
 
-# PHASE 4: Cleanup & Finalization (Internal Phase 8)
-# Purpose: The Nuclear Scrub that wipes non-music remnants and empty folders.
-#
-# TECHNIQUES APPLIED:
-# 1. Heuristic Garbage Classification: Uses a multi-tiered dictionary of illegal 
-#    extensions (.db, .ini, .nfo, .m3u) and system-branded filenames (Thumbs.db, 
-#    desktop.ini) to identify non-essential files with zero aesthetic or metadata 
-#    value.
-# 2. Leftover Art Pruning: Implements a "Discard by Default" policy for image files 
-#    remaining in the source tree AFTER the Art Decorator (Phase 2) has already 
-#    migrated high-quality assets, ensuring only high-res covers are retained.
-# 3. Recursive Bottom-Up Pruning: Traverses the directory tree in reverse (topdown=False) 
-#    to collapse and delete empty nested structures in a single pass without logic 
-#    ghosting.
+from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
-# Configuration
-MUSIC_ROOT = Path(r"t:\Music")
-SORTED_ROOT = MUSIC_ROOT / "Sorted"
+import config
 
-# Files to delete immediately
-GARBAGE_EXTS = {'.db', '.ini', '.nfo', '.m3u', '.txt', '.html', '.pdf', '.log', '.sfv', '.md5', '.cue', '.dat', '.bc!'}
-GARBAGE_NAMES = {'thumbs.db', 'desktop.ini', 'albumartsmall.jpg', 'folder.jpg', 'albumart.pamp'}
+GARBAGE_EXTS = {
+    ".db", ".ini", ".nfo", ".m3u", ".txt", ".html", ".pdf",
+    ".log", ".sfv", ".md5", ".cue", ".dat", ".bc!",
+}
+GARBAGE_NAMES = {
+    "thumbs.db", "desktop.ini", "albumartsmall.jpg",
+    "folder.jpg", "albumart.pamp",
+}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".gif"}
+FRAGMENT_EXTS = {".dat", ".piece_part", ".!ut"}
 
-IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.bmp', '.gif'}
 
-def nuclear_scrub():
-    print("--- Phase 8: The Nuclear Scrub Started ---")
-    
+def nuclear_scrub() -> None:
+    print("--- Phase 5F: Nuclear scrub ---")
+    config.require_music_root()
+
+    sorted_root_str = str(config.SORTED_ROOT.resolve())
     stats = {"deleted_files": 0, "deleted_folders": 0}
-    skip_dirs = {"sonic-phoenix", "Sorted", ".agents", ".venv", "Duplicates_Staging", "ffmpeg"}
 
-    # Walk through everything EXCEPT Sorted and sonic-phoenix
-    for root, dirs, files in os.walk(MUSIC_ROOT, topdown=False):
+    for root, dirs, files in os.walk(config.MUSIC_ROOT, topdown=False):
         current_dir = Path(root)
-        
-        # Security check: Never touch protected folders
-        if any(skip in current_dir.parts for skip in skip_dirs):
+        # Never touch SORTED_ROOT subtree or any safe directory.
+        if str(current_dir.resolve()).startswith(sorted_root_str):
             continue
-            
+        if any(part in config.SKIP_DIRNAMES for part in current_dir.parts):
+            continue
+        # Prune walk into safe dirs we never want to descend into anyway.
+        dirs[:] = [d for d in dirs if d not in config.SKIP_DIRNAMES]
+
         for file in files:
             file_path = current_dir / file
-            file_lower = file.lower()
             ext = file_path.suffix.lower()
-            
-            should_delete = False
-            
-            # 1. Check if it's explicitly garbage
-            if ext in GARBAGE_EXTS or file_lower in GARBAGE_NAMES:
-                should_delete = True
-            
-            # 2. Check if it's a "small" image or leftover art
-            elif ext in IMAGE_EXTS:
-                # User said: "If you don't know where to put it, delete it"
-                # We'll assume at this stage everything left is a remnant
-                should_delete = True
-            
-            # 3. Check for unfinished downloads or other fragments
-            elif ext in {'.dat', '.piece_part', '.!ut'}:
-                should_delete = True
+            file_lower = file.lower()
+
+            should_delete = (
+                ext in GARBAGE_EXTS
+                or file_lower in GARBAGE_NAMES
+                or ext in IMAGE_EXTS
+                or ext in FRAGMENT_EXTS
+            )
 
             if should_delete:
                 try:
                     file_path.unlink()
                     stats["deleted_files"] += 1
-                except Exception as e:
-                    print(f"Error deleting {file}: {e}")
+                except OSError as exc:
+                    print(f"  [warn] {file}: {exc}")
 
-        # 4. Attempt to delete the folder now that it's hopefully empty
-        if current_dir != MUSIC_ROOT:
+        if current_dir == config.MUSIC_ROOT:
+            continue
+
+        try:
+            remaining = os.listdir(root)
+        except OSError:
+            continue
+
+        if not remaining:
             try:
-                # Check again if truly empty (excluding hidden/system files)
-                if not os.listdir(root):
-                    os.rmdir(root)
-                    stats["deleted_folders"] += 1
-                    print(f"[CLEAN] Deleted folder: {current_dir.relative_to(MUSIC_ROOT)}")
-                else:
-                    # If STILL not empty, it means there's a file we didn't catch (like a .zip or .doc)
-                    # We'll leave it but report it
-                    contents = os.listdir(root)
-                    if len(contents) > 0:
-                        print(f"[STUBBORN] {current_dir.relative_to(MUSIC_ROOT)} contains: {contents}")
-            except: pass
+                os.rmdir(root)
+                stats["deleted_folders"] += 1
+                print(f"[CLEAN] {current_dir.relative_to(config.MUSIC_ROOT)}")
+            except OSError:
+                pass
+        else:
+            try:
+                rel = current_dir.relative_to(config.MUSIC_ROOT)
+            except ValueError:
+                rel = current_dir
+            print(f"[STUBBORN] {rel} contains: {remaining[:5]}")
 
-    print(f"\n--- Nuclear Scrub Complete ---")
-    print(f"Files Wiped:    {stats['deleted_files']}")
-    print(f"Folders Pruned: {stats['deleted_folders']}")
+    print("\n--- Nuclear scrub complete ---")
+    print(f"  files wiped    : {stats['deleted_files']}")
+    print(f"  folders pruned : {stats['deleted_folders']}")
+
 
 if __name__ == "__main__":
     nuclear_scrub()

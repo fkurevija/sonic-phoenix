@@ -1,45 +1,84 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 6E: Discovery sync (CANONICAL / CROWN JEWEL)
 =============================================================================
-Phase       : Phase 6: Web APIs
-Script Name : spotify_discovery_sync.py
-Status      : FINAL / CROWN JEWEL
-Description : The crown jewel: Reads Spotify history, intersects 5,000 local files vs listen habits, utilizes Search API to bypass Top-Tracks 403 blocks, and auto-generates genre 'Essentials' playlists.
+Status : CANONICAL — the most interesting Phase 6 script. Cross-references
+         your local artist catalog with the artists you actually listen
+         to on Spotify, then auto-generates per-genre "Essentials"
+         playlists for the intersection.
+Run if : You have a sorted local library and an active Spotify
+         listening history, and you want a small set of curated
+         playlists ("Essentials — English — Hip Hop", "Essentials —
+         Hindi — Bollywood") rather than one big mirror playlist.
 
-Use this script as a technical reference for the engineering blog post.
+Pipeline
+--------
+1. **Build the local artist set.** Walk every immediate
+   ``<Lang>/<Artist>/`` folder under ``SORTED_ROOT`` and remember
+   ``{artist_lower: language}``.
+2. **Build the Spotify "listen list".** Pull the user's top artists
+   across short / medium / long term, plus the artist names from the
+   first ~500 Liked Songs. This gives a deduped lower-cased set of
+   "what you actually listen to".
+3. **Intersect.** Anything in BOTH sets is a "high interest" artist
+   the user owns locally and listens to on Spotify.
+4. **For each intersection artist:**
+     a. Resolve the Spotify artist object via ``search``.
+     b. Map the raw Spotify ``genres`` list to a coarse master genre
+        using ``GENRE_MAP``. Multiple raw genres vote — the master
+        with the highest vote count wins.
+     c. The target playlist name is::
+
+           Essentials — <Language> — <Master Genre>
+
+        e.g. "Essentials — English — Hip Hop". Created on demand.
+     d. Use ``search(q="artist:\\"<name>\\"", type="track", limit=10)``
+        to fetch ten representative tracks. We use the search endpoint
+        instead of the official ``artist_top_tracks`` endpoint because
+        the latter returns 403 for accounts whose Spotify app is in
+        Development Mode without an explicit market parameter — search
+        is reliably accessible.
+     e. Bulk-add the URIs to the playlist.
+5. State is persisted to ``config.SPOTIFY_DISCOVERY_STATE`` after every
+   artist so the script is fully resumable.
+
+Genre map
+---------
+``GENRE_MAP`` is intentionally short and editable — each substring on
+the left maps to a master bucket on the right. To add a new master
+genre, just append entries (e.g. ``"jazz": "Jazz"``). The map is
+language-agnostic; it uses Spotify's English genre tags as input.
+
+Logging
+-------
+All output is duplicated to ``DATA_DIR/discovery_sync.log`` for later
+inspection.
+
+Failure handling
+----------------
+- Playlist-create 403 → app is in Development Mode. The script prints
+  the exact "Add User in Spotify Dashboard" remediation steps and
+  aborts; everything done so far is preserved in state.
+- Per-artist errors are logged and the artist is marked
+  ``error: <message>`` in state. The next run will retry.
 =============================================================================
 """
 
-# PHASE 6: Genre-Based Artist Discovery (Internal Phase 15.3)
-# Purpose: Sync Top 10 tracks only for artists found in both local library AND Spotify history.
+from __future__ import annotations
 
-import os
 import json
 import logging
 import time
-from pathlib import Path
-from spotify_setup import get_spotify_client
 
-# Configuration
-MUSIC_ROOT = Path(r"t:\Music")
-SORTED_ROOT = MUSIC_ROOT / "Sorted"
-DATA_DIR = MUSIC_ROOT / ".data"
-STATE_FILE = DATA_DIR / "discovery_sync_state.json"
-LOG_FILE = DATA_DIR / "discovery_sync.log"
+import config
+from spotify_auth import get_current_user_id, get_spotify_client
 
-# Setup Logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(message)s',
-    handlers=[
-        logging.FileHandler(LOG_FILE, encoding='utf-8'),
-        logging.StreamHandler()
-    ]
-)
+LOG_FILE = config.DATA_DIR / "discovery_sync.log"
 
-# Genre Mapping Logic
-GENRE_MAP = {
+# Editable: substring on the left → master genre on the right.
+# Add or remove freely. Substrings are matched against the lower-cased
+# raw Spotify genre tags returned for an artist.
+GENRE_MAP: dict[str, str] = {
     "hip hop": "Hip Hop",
     "rap": "Hip Hop",
     "trap": "Hip Hop",
@@ -56,184 +95,227 @@ GENRE_MAP = {
     "techno": "Electronic",
     "dance": "Electronic",
     "punjabi": "Punjabi",
-    "indie": "Indie"
+    "indie": "Indie",
+    "jazz": "Jazz",
+    "classical": "Classical",
+    "country": "Country",
+    "latin": "Latin",
+    "reggae": "Reggae",
+    "k-pop": "K-Pop",
+    "j-pop": "J-Pop",
 }
 
-def map_genres(spotify_genres):
-    """Maps raw Spotify genres to broad categories."""
+
+def _setup_logger() -> None:
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        handlers=[
+            logging.FileHandler(LOG_FILE, encoding="utf-8"),
+            logging.StreamHandler(),
+        ],
+    )
+
+
+def map_genres(spotify_genres: list[str]) -> str:
+    """Reduce a list of raw Spotify genres to one master bucket name."""
     if not spotify_genres:
         return "General"
-    
-    counts = {}
+    counts: dict[str, int] = {}
     for sg in spotify_genres:
-        sg_lower = sg.lower()
-        for key, master in GENRE_MAP.items():
-            if key in sg_lower:
+        lower = sg.lower()
+        for substring, master in GENRE_MAP.items():
+            if substring in lower:
                 counts[master] = counts.get(master, 0) + 1
-    
     if not counts:
         return "General"
-    
-    # Return the master genre with the most hits
-    return max(counts, key=counts.get)
+    return max(counts, key=lambda k: counts[k])
+
 
 class DiscoveryEngine:
-    def __init__(self):
+    def __init__(self) -> None:
         self.sp = get_spotify_client()
-        self.state = self.load_state()
-        self.playlist_cache = {}
+        self.state = self._load_state()
+        self.playlist_cache: dict[str, str] = {}
 
-    def load_state(self):
-        if STATE_FILE.exists():
-            with open(STATE_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
+    # ---- state ----
+    def _load_state(self) -> dict:
+        if config.SPOTIFY_DISCOVERY_STATE.exists():
+            try:
+                return json.loads(
+                    config.SPOTIFY_DISCOVERY_STATE.read_text(encoding="utf-8")
+                )
+            except json.JSONDecodeError:
+                pass
         return {"processed_artists": {}, "playlists": {}}
 
-    def save_state(self):
-        with open(STATE_FILE, 'w', encoding='utf-8') as f:
-            json.dump(self.state, f, indent=4)
+    def _save_state(self) -> None:
+        config.SPOTIFY_DISCOVERY_STATE.write_text(
+            json.dumps(self.state, indent=4, ensure_ascii=False),
+            encoding="utf-8",
+        )
 
-    def get_local_artists(self):
-        """Returns {ArtistName: Language} dict from folder structure."""
-        artists = {}
-        for lang in ["English", "Hindi"]:
-            lang_path = SORTED_ROOT / lang
-            if not lang_path.exists(): continue
-            for item in lang_path.iterdir():
-                if item.is_dir():
-                    artists[item.name.lower()] = lang
+    # ---- inputs ----
+    def get_local_artists(self) -> dict[str, str]:
+        """Return ``{artist_lower: language}`` from the on-disk layout."""
+        artists: dict[str, str] = {}
+        if not config.SORTED_ROOT.exists():
+            return artists
+        for lang_dir in config.SORTED_ROOT.iterdir():
+            if not lang_dir.is_dir() or lang_dir.name in config.SKIP_DIRNAMES:
+                continue
+            if lang_dir.name == "Unidentified":
+                continue
+            for artist_dir in lang_dir.iterdir():
+                if artist_dir.is_dir():
+                    artists[artist_dir.name.lower()] = lang_dir.name
         return artists
 
-    def get_spotify_listen_list(self):
-        """Returns a set of artist names (lowered) that the user listens to on Spotify."""
-        logging.info("Building your Spotify 'Listen List'...")
-        listen_list = set()
+    def get_spotify_listen_list(self) -> set[str]:
+        """Return a deduped lower-cased set of artist names the user listens to."""
+        logging.info("Building Spotify listen list...")
+        listen: set[str] = set()
 
-        # 1. Top Artists (Short, Medium, Long term)
-        for term in ['short_term', 'medium_term', 'long_term']:
-            logging.info(f"  Fetching top artists ({term})...")
-            results = self.sp.current_user_top_artists(limit=50, time_range=term)
-            for a in results['items']:
-                listen_list.add(a['name'].lower())
+        for term in ("short_term", "medium_term", "long_term"):
+            logging.info(f"  fetching top artists ({term})")
+            try:
+                results = self.sp.current_user_top_artists(limit=50, time_range=term)
+                for a in results["items"]:
+                    listen.add(a["name"].lower())
+            except Exception as exc:  # noqa: BLE001
+                logging.warning(f"  [warn] top_artists {term}: {exc}")
 
-        # 2. Saved Tracks (Liked Songs) - Samples the first 200 for speed
-        logging.info("  Sampling liked songs...")
-        results = self.sp.current_user_saved_tracks(limit=50)
-        while results and len(listen_list) < 500: # Limit to 500 unique artists for now
-            for item in results['items']:
-                for a in item['track']['artists']:
-                    listen_list.add(a['name'].lower())
-            if results['next']:
-                results = self.sp.next(results)
-            else:
-                break
-        
-        logging.info(f"Spotify Listen List built with {len(listen_list)} unique artists.")
-        return listen_list
+        logging.info("  sampling liked songs")
+        try:
+            results = self.sp.current_user_saved_tracks(limit=50)
+            while results and len(listen) < 500:
+                for item in results["items"]:
+                    for a in item["track"]["artists"]:
+                        listen.add(a["name"].lower())
+                if results["next"]:
+                    results = self.sp.next(results)
+                else:
+                    break
+        except Exception as exc:  # noqa: BLE001
+            logging.warning(f"  [warn] saved_tracks: {exc}")
 
-    def get_or_create_playlist(self, name):
+        logging.info(f"Listen list: {len(listen)} unique artists.")
+        return listen
+
+    # ---- playlist ----
+    def get_or_create_playlist(self, name: str) -> str:
         if name in self.playlist_cache:
             return self.playlist_cache[name]
-        
-        # Check current user playlists
+
         results = self.sp.current_user_playlists()
         while results:
-            for item in results['items']:
-                if item['name'].strip().lower() == name.strip().lower():
-                    self.playlist_cache[name] = item['id']
-                    return item['id']
-            if results['next']:
+            for item in results["items"]:
+                if item["name"].strip().lower() == name.strip().lower():
+                    self.playlist_cache[name] = item["id"]
+                    return item["id"]
+            if results["next"]:
                 results = self.sp.next(results)
             else:
                 break
-                
-        # Create it (with internal 403 handling)
-        try:
-            logging.info(f"Creating new genre playlist: {name}")
-            user_id = self.sp.current_user()['id']
-            pl = self.sp.user_playlist_create(user_id, name, public=False, description="Artist Essentials (Local + Spotify Intersection)")
-            self.playlist_cache[name] = pl['id']
-            return pl['id']
-        except Exception as e:
-            logging.error(f"  [CRITICAL] Cannot create playlist '{name}'.")
-            logging.error(f"  Spotify API Error: {e}")
-            logging.error("\n" + "="*60)
-            logging.error("🚨 PLAYLIST CREATION BLOCKED BY SPOTIFY 🚨")
-            logging.error("Your app is in 'Development Mode', so Spotify is blocking it from creating playlists.")
-            logging.error("\nTO FIX THIS, DO ONE OF THE FOLLOWING:")
-            logging.error("OPTION A (The Real Fix):")
-            logging.error("  1. Go to https://developer.spotify.com/dashboard")
-            logging.error("  2. Open your 'local-music-manager' app")
-            logging.error("  3. Click 'Users and Access' in the settings")
-            logging.error("  4. Click 'Add User' and enter your exact Spotify email address")
-            logging.error("  5. Run this script again.")
-            logging.error("\nOPTION B (The Manual Bypass):")
-            logging.error(f"  Manually create an empty playlist named exactly '{name}' in your Spotify app, then run this script again.")
-            logging.error("="*60 + "\n")
-            raise SystemExit("Sync halted due to Spotify API permission block.")
 
-    def run_sync(self):
-        logging.info("--- Starting Discovery Sync Engine ---")
-        
+        try:
+            logging.info(f"Creating genre playlist: {name}")
+            user_id = get_current_user_id(self.sp)
+            pl = self.sp.user_playlist_create(
+                user_id, name,
+                public=False,
+                description="Sonic Phoenix discovery sync",
+            )
+            self.playlist_cache[name] = pl["id"]
+            return pl["id"]
+        except Exception as exc:  # noqa: BLE001
+            logging.error(f"  [CRITICAL] cannot create playlist '{name}': {exc}")
+            logging.error(
+                "\n" + "=" * 60 + "\n"
+                "Spotify blocked playlist creation. To fix:\n"
+                "  1. https://developer.spotify.com/dashboard\n"
+                "  2. Open your app → 'Users and Access'\n"
+                "  3. Add your Spotify account email\n"
+                "  4. Re-run this script.\n"
+                "OR manually create an empty playlist named exactly:\n"
+                f"     {name}\n"
+                + "=" * 60 + "\n"
+            )
+            raise SystemExit("Discovery sync halted: Spotify permission block.")
+
+    # ---- main ----
+    def run_sync(self) -> None:
+        logging.info("--- Phase 6E: Discovery sync ---")
+        config.require_music_root()
+        config.ensure_dirs()
+
         local_artists = self.get_local_artists()
         spotify_artists = self.get_spotify_listen_list()
-        
-        # INTERSECTION
-        intersection = [name for name in local_artists if name in spotify_artists]
-        logging.info(f"Intersection found: {len(intersection)} high-interest artists.")
 
-        # Remove hardcoded country to let Spotify auto-detect via token
-        logging.info("Auto-detecting market based on your login token...")
+        intersection = [name for name in local_artists if name in spotify_artists]
+        logging.info(f"Intersection: {len(intersection)} high-interest artists.")
 
         for artist_name in intersection:
-            status = self.state['processed_artists'].get(artist_name)
-            if status and status != "no_tracks" and not str(status).startswith("error"):
+            status = self.state["processed_artists"].get(artist_name)
+            if (
+                status
+                and status != "no_tracks"
+                and not (isinstance(status, str) and status.startswith("error"))
+            ):
                 continue
-            
+
             lang = local_artists[artist_name]
-            logging.info(f"Processing: {artist_name} ({lang})")
+            logging.info(f"Processing {artist_name} ({lang})")
 
             try:
-                # 1. Get Spotify Artist Info
-                results = self.sp.search(q=f"artist:{artist_name}", type='artist', limit=1)
-                if not results['artists']['items']:
-                    logging.warning(f"  [MISS] Artist not found on Spotify: {artist_name}")
-                    self.state['processed_artists'][artist_name] = "not_found"
-                    continue
-                
-                artist_obj = results['artists']['items'][0]
-                artist_id = artist_obj['id']
-                
-                # 2. Map Genre
-                genre = map_genres(artist_obj.get('genres', []))
-                playlist_name = f"Essentials - {lang} - {genre}"
-                
-                # 3. Get Top 10 Tracks (Using SEARCH fallback to bypass Top-Tracks 403)
-                logging.info(f"  [SEARCH] Fetching favorites for {artist_name}...")
-                search_results = self.sp.search(q=f"artist:\"{artist_name}\"", type='track', limit=10)
-                track_uris = [t['uri'] for t in search_results['tracks']['items']]
-                if not track_uris:
-                    logging.warning(f"  [NO TRACKS] No top tracks found for {artist_name}")
-                    self.state['processed_artists'][artist_name] = "no_tracks"
+                results = self.sp.search(
+                    q=f"artist:{artist_name}", type="artist", limit=1
+                )
+                items = results["artists"]["items"]
+                if not items:
+                    logging.warning(f"  [miss] not on Spotify: {artist_name}")
+                    self.state["processed_artists"][artist_name] = "not_found"
                     continue
 
-                # 4. Sync to Playlist
+                artist_obj = items[0]
+                genre = map_genres(artist_obj.get("genres", []))
+                playlist_name = f"Essentials — {lang} — {genre}"
+
+                logging.info(f"  [search] favorites for {artist_name}")
+                search_results = self.sp.search(
+                    q=f'artist:"{artist_name}"', type="track", limit=10
+                )
+                track_uris = [t["uri"] for t in search_results["tracks"]["items"]]
+                if not track_uris:
+                    logging.warning(f"  [no tracks] {artist_name}")
+                    self.state["processed_artists"][artist_name] = "no_tracks"
+                    continue
+
                 pl_id = self.get_or_create_playlist(playlist_name)
                 if pl_id:
-                    # Avoid duplicates in the same run batch
                     self.sp.playlist_add_items(pl_id, track_uris)
-                    logging.info(f"  [SYNCED] {len(track_uris)} tracks to '{playlist_name}'")
-                    self.state['processed_artists'][artist_name] = {"status": "synced", "playlist": playlist_name}
-                
-            except Exception as e:
-                logging.error(f"  [ERROR] Skipping {artist_name} due to unexpected error: {e}")
-                self.state['processed_artists'][artist_name] = f"error: {str(e)}"
-            
-            self.save_state()
-            time.sleep(0.5) # Rate limit protection
+                    logging.info(
+                        f"  [synced] +{len(track_uris)} → '{playlist_name}'"
+                    )
+                    self.state["processed_artists"][artist_name] = {
+                        "status": "synced",
+                        "playlist": playlist_name,
+                    }
+            except Exception as exc:  # noqa: BLE001
+                logging.error(f"  [error] {artist_name}: {exc}")
+                self.state["processed_artists"][artist_name] = f"error: {exc}"
 
-        logging.info("--- Discovery Sync Complete ---")
+            self._save_state()
+            time.sleep(0.5)
+
+        logging.info("--- Discovery sync complete ---")
+
+
+def main() -> None:
+    _setup_logger()
+    DiscoveryEngine().run_sync()
+
 
 if __name__ == "__main__":
-    engine = DiscoveryEngine()
-    engine.run_sync()
+    main()

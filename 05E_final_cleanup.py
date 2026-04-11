@@ -1,58 +1,78 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 5E: Empty-folder vacuum + census
 =============================================================================
-Phase       : Phase 5: Cleaning
-Script Name : final_cleanup.py
-Status      : HISTORICAL EVOLUTION
-Description : First pass directory vacuum.
+Status : UTILITY — first-pass janitorial sweep over ``SORTED_ROOT``.
+Run if : Your sort is done and you want a quick "did everything land?"
+         report plus a clean filesystem.
 
-Use this script as a technical reference for the engineering blog post.
+What it does
+------------
+1. Counts every audio file under ``SORTED_ROOT`` recursively.
+2. Walks the tree bottom-up; any folder that is empty OR contains only
+   "junk" files (Thumbs.db, desktop.ini, cover.jpg, folder.jpg) is
+   removed via ``shutil.rmtree`` so the only thing left in the tree is
+   real music + its enrichment sidecars.
+3. Prints the final track count.
+
+The script never touches files at the top two levels of ``SORTED_ROOT``
+(the root itself and the per-language directories), so a misbehaving
+heuristic cannot accidentally collapse a whole language bucket.
 =============================================================================
 """
+
+from __future__ import annotations
 
 import os
 import shutil
 from pathlib import Path
 
-ROOT = Path(r"T:\Music\Sorted")
-MUSIC_EXTS = ('.mp3', '.flac')
+import config
 
-def cleanup():
-    count = 0
+JUNK_FILES = {"cover.jpg", "folder.jpg", "thumbs.db", "desktop.ini"}
+
+
+def cleanup() -> None:
+    print("--- Phase 5E: Final cleanup + census ---")
+    config.require_music_root()
+
+    if not config.SORTED_ROOT.exists():
+        print(f"[error] {config.SORTED_ROOT} does not exist.")
+        return
+
+    track_count = 0
     folders_removed = 0
-    
-    print("--- Final Cleanup & Census ---")
-    
+
     # 1. Census
-    for root, dirs, files in os.walk(ROOT):
+    for _root, _dirs, files in os.walk(config.SORTED_ROOT):
         for f in files:
-            if f.lower().endswith(MUSIC_EXTS):
-                count += 1
-                
-    # 2. Prune Empty Folders (Bottom-Up)
-    JUNK_FILES = {'cover.jpg', 'folder.jpg', 'thumbs.db', 'desktop.ini'}
-    
-    for root, dirs, files in os.walk(ROOT, topdown=False):
+            if Path(f).suffix.lower() in config.AUDIO_EXTENSIONS:
+                track_count += 1
+
+    # 2. Bottom-up empty / junk-only folder pruning
+    for root, _dirs, _files in os.walk(config.SORTED_ROOT, topdown=False):
         current_path = Path(root)
-        if current_path == ROOT or current_path.parent == ROOT: continue
-        
-        # Check if dir is truly empty OR only contains generic junk files
-        remaining = [f.lower() for f in os.listdir(root)]
+        # Never touch the root or top-level language folders.
+        if current_path == config.SORTED_ROOT:
+            continue
+        if current_path.parent == config.SORTED_ROOT:
+            continue
+
+        try:
+            remaining = [f.lower() for f in os.listdir(root)]
+        except OSError:
+            continue
+
         if not remaining or all(f in JUNK_FILES for f in remaining):
             try:
                 shutil.rmtree(root)
                 folders_removed += 1
-            except:
+            except OSError:
                 pass
 
-    print(f"\nFinal Census: {count} tracks found.")
-    print(f"Empty folders removed: {folders_removed}")
-    
-    if count == 5032:
-        print("\nSUCCESS: All 5,032 tracks are accounted for!")
-    else:
-        print(f"\nWARNING: Census mismatch! Expected 5032, found {count}.")
+    print(f"\nTotal tracks: {track_count}")
+    print(f"Folders pruned: {folders_removed}")
+
 
 if __name__ == "__main__":
     cleanup()

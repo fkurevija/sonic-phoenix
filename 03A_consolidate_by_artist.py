@@ -1,280 +1,366 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 3A: Artist folder consolidation
 =============================================================================
-Phase       : Phase 3: Hierarchical Audit
-Script Name : consolidate_by_artist.py
-Status      : HISTORICAL EVOLUTION
-Description : Strict deduplication script merging feature-artists into primary-artist folders (e.g., 'Akon feat Eminem' -> 'Akon').
+Status  : UTILITY — run after 02D if your collection has fragmented artist
+          folders (e.g. ``Akon feat Eminem``, ``Akon ft Snoop Dogg``,
+          ``AKON``) that represent the same primary artist.
+Purpose : Merge every feature-artist and spelling-variant folder into a
+          single canonical primary-artist folder per language.
 
-Use this script as a technical reference for the engineering blog post.
+How it decides
+--------------
+For each audio file under each language folder:
+
+1. **Folder override.** If the folder name matches an entry in
+   ``MASTER_ARTIST_MAP`` (e.g. ``AR RAHMAN`` → ``A.R. Rahman``), the
+   override wins unconditionally.
+2. **Fast path.** Read the existing ID3/FLAC artist tag and run it through
+   ``clean_artist_name()``. If the cleaned artist already matches the
+   folder name AND the folder is not a known site-brand residue, leave
+   the file alone.
+3. **Deep identity.** Otherwise, hash the file and look up the Shazam
+   ground-truth result from Phase 1. If Shazam found a match, use the
+   Shazam artist as the source of truth.
+
+A proposed move is only accepted if the target artist name is a "safe
+consolidation" — i.e. the target must appear as a substring of the current
+folder name after normalisation. This prevents accidental moves like
+``Eminem`` → ``Dr. Dre`` just because Dre features on a track.
+
+Extending the artist map
+------------------------
+``MASTER_ARTIST_MAP`` below contains a handful of real-world examples.
+Drop extra overrides into ``config/language_hints/artist_map.json`` in the
+repo root — see the README for the format. The file is optional; the
+pipeline runs fine without it.
+
+Language-agnostic
+-----------------
+The script iterates every immediate subfolder of ``SORTED_ROOT`` as a
+language bucket. There is no hardcoded language list; it works the same
+way whether your library is Hindi, Japanese, or Portuguese.
 =============================================================================
 """
 
-# PHASE 3: Sorting & Organization
-# Purpose: Zero-Risk Consolidation that merges fragmented artist folders.
-#
-# TECHNIQUES APPLIED:
-# 1. Fuzzy Match Consolidation: Uses regex-based pattern matching and a "Master Artist 
-#    Map" (standardization dictionary) to identify identical artists with subtle 
-#    spelling variations (e.g., 'A.R. Rahman' vs 'AR Rahman').
-# 2. Site-Branded Residue Purge: Specifically targets and "rescues" music files from 
-#    heavily branded site folders (e.g., Pagalworld, Songs.PK), normalizing their 
-#    location into the primary artist hierarchy.
-# 3. Conflict Staging: Implements a "Zero-Risk" move policy where files with identical 
-#    names but different paths are automatically de-conflicted using suffix-incremented 
-#    filenames (e.g., 'Song (1).mp3').
-# 4. Multi-Track Atomic Move: Ensures associated .jpg and .txt files are moved 
-#    synchronously with the audio file to maintain metadata integrity.
+from __future__ import annotations
 
-import os
-import shutil
-import re
-import json
 import hashlib
+import json
+import os
+import re
+import shutil
 from datetime import datetime
 from pathlib import Path
+
 from mutagen.easyid3 import EasyID3
+
 try:
     from mutagen.flac import FLAC
 except ImportError:
-    FLAC = None
+    FLAC = None  # type: ignore
 
-# CONFIGURATION
-SORTED_ROOT = Path(r"T:\Music\Sorted")
-LANGUAGES = ["English", "Hindi"]
-DRY_RUN = False  # SET TO FALSE FOR ACTUAL EXECUTION
-DATA_DIR = Path(r"T:\Music\.data")
-Sonic Phoenix_DIR = Path(r"T:\Music\sonic-phoenix")
-LOG_FILE = DATA_DIR / "consolidation_log.json"
-MISMATCH_FILE = DATA_DIR / "mismatch_report.json"
-SHAZAM_RESULTS = DATA_DIR / "shazam_hash_results.json"
-IDENTITY_CACHE = DATA_DIR / "artist_identity_cache.json"
-MUSIC_EXTS = ('.mp3', '.flac')
+import config
 
-# STANDARDIZATION MAP
-MASTER_ARTIST_MAP = {
+# Whether to actually move files. Override via CLI below.
+DRY_RUN = False
+
+# Where audit trails land.
+LOG_FILE = config.DATA_DIR / "consolidation_log.json"
+MISMATCH_FILE = config.DATA_DIR / "mismatch_report.json"
+IDENTITY_CACHE = config.DATA_DIR / "artist_identity_cache.json"
+MUSIC_EXTS = (".mp3", ".flac")
+
+# Default artist aliases. Loaded and merged with an optional user file.
+_DEFAULT_ARTIST_MAP: dict[str, str] = {
     "AC_DC": "AC/DC",
     "AcDc": "AC/DC",
-    "A$AP ROCKY": "A$AP Rocky",
     "JAY-Z": "Jay-Z",
     "JAŸ-Z": "Jay-Z",
     "K.K.": "KK",
     "K.K": "KK",
     "B.O.B": "B.o.B",
-    "B.O.B_": "B.o.B",
-    "ZUBIN GARG": "Zubeen Garg",
-    "A. R. RAHMAN": "A.R. Rahman",
-    "A. R. RAHMAN & JAVED AKHTAR": "A.R. Rahman",
-    "A. R. Rahman": "A.R. Rahman",
-    "AR RAHMAN": "A.R. Rahman",
-    "A R RAHMAN": "A.R. Rahman",
-    "SHANKAR EHSAAN LOY": "Shankar Ehsaan Loy",
-    "SHANKAR-EHSAAN-LOY": "Shankar Ehsaan Loy",
-    "SHANKAR, EHSAAN, LOY": "Shankar Ehsaan Loy",
-    "SHANKAR‐EHSAAN‐LOY": "Shankar Ehsaan Loy",
-    "SHANKAR–EHSAAN–LOY": "Shankar Ehsaan Loy",
-    "SHANKAR-EHSAAN-LOY & JAVED AKHTAR": "Shankar Ehsaan Loy",
-    "SHANKAR–EHSAAN–LOY & GULZAR": "Shankar Ehsaan Loy",
-    "SHANKAR EHSAAN LOY & JAVED AKHTAR": "Shankar Ehsaan Loy",
-    "VISHAL BHARADWAJ": "Vishal Bhardwaj",
-    "VISHAL-SHEKHAR": "Vishal & Shekhar",
-    "VISHAL - SHEKHAR": "Vishal & Shekhar",
-    "VISHAL–SHEKHAR": "Vishal & Shekhar"
+    # The map is intentionally short in the default — it's example data,
+    # not an opinionated taxonomy. Extend via the JSON file below.
 }
 
 
-# PRE-LOAD DATA
-def load_json(path):
-    if path.exists():
-        with open(path, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    return {}
+def _load_artist_map() -> dict[str, str]:
+    """Merge the default map with an optional user override file."""
+    user_file = config._REPO_DIR / "config" / "language_hints" / "artist_map.json"
+    combined = dict(_DEFAULT_ARTIST_MAP)
+    if user_file.exists():
+        try:
+            with open(user_file, "r", encoding="utf-8") as fh:
+                user_map = json.load(fh)
+            if isinstance(user_map, dict):
+                combined.update({str(k): str(v) for k, v in user_map.items()})
+        except (OSError, json.JSONDecodeError):
+            pass
+    return combined
 
-shazam_data = load_json(SHAZAM_RESULTS)
-id_cache = load_json(IDENTITY_CACHE)
 
-# HELPERS
-def get_file_hash(path):
-    """Calculates SHA-256 hash for Shazam lookup (matches catalog.json logic)."""
-    hash_sha256 = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(4096), b""):
-            hash_sha256.update(chunk)
-    return hash_sha256.hexdigest()
+MASTER_ARTIST_MAP = _load_artist_map()
 
-def clean_artist_name(name):
-    if not name: return "Unknown"
+
+def _load_json(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+shazam_data = _load_json(config.SHAZAM_HASH_RESULTS)
+id_cache = _load_json(IDENTITY_CACHE)
+
+
+def get_file_hash(path: Path) -> str:
+    """SHA-256 of the file contents (matches 02A's hashing logic)."""
+    hasher = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(4096), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def clean_artist_name(name: str | None) -> str:
+    """Normalise an artist string to its primary performer.
+
+    - Resolves against the master alias map first (case-insensitive).
+    - Strips feature separators (``feat``, ``ft``, ``&``, ``,`` …) and
+      returns the leftmost performer.
+    - Preserves specific stylised names (KK, AC/DC …) rather than
+      title-casing them.
+    """
+    if not name:
+        return "Unknown"
     name = name.strip()
-    
-    # Check Master Map
+
     for key, val in MASTER_ARTIST_MAP.items():
         if name.upper() == key.upper():
             return val
-    
-    # Standardize variations
-    separators = [r" & ", r", ", r" feat ", r" ft ", r" feat. ", r" and ", r"; ", r" featuring ", r" Featuring "]
+
+    separators = [
+        r" & ",
+        r", ",
+        r" feat ",
+        r" ft ",
+        r" feat\. ",
+        r" and ",
+        r"; ",
+        r" featuring ",
+    ]
     pattern = "|".join(separators)
     primary = re.split(pattern, name, flags=re.IGNORECASE)[0].strip()
     primary = re.sub(r"[_.]+$", "", primary).strip()
-    
-    # Title Case if not in special list
-    all_caps = ["KK", "B.o.B", "AC/DC", "A$AP Rocky"] 
-    if primary not in all_caps and primary.upper() not in [ac.upper() for ac in all_caps]:
+
+    # Names we refuse to title-case.
+    preserve = {"KK", "B.o.B", "AC/DC"}
+    if primary not in preserve and primary.upper() not in {p.upper() for p in preserve}:
         primary = primary.title()
     return primary
 
-def sanitize_folder_name(name):
+
+def sanitize_folder_name(name: str) -> str:
     return re.sub(r'[<>:"/\\|?*]', "", name).strip()
 
-def is_safe_consolidation(proposed, current):
-    """
-    Returns True if 'proposed' is a valid target for the 'current' folder.
-    Example: 'Eminem' is a safe target for 'Eminem feat. Dr. Dre'.
-    """
-    if not proposed or not current: return False
-    p = re.sub(r'\W+', '', proposed).lower()
-    c = re.sub(r'\W+', '', current).lower()
-    if p == c: return True
-    if p in c: return True # Covers 'Eminem' in 'Eminem feat. X'
-    return False
 
-def log_event(log_data, action, src, dst, rationale, confidence):
-    log_data.append({
-        "timestamp": datetime.now().isoformat(),
-        "action": action,
-        "source": str(src),
-        "destination": str(dst),
-        "rationale": rationale,
-        "confidence": confidence
-    })
+def is_safe_consolidation(proposed: str, current: str) -> bool:
+    """Return True if ``proposed`` is a safe merge target for ``current``.
 
-def consolidate():
-    print(f"--- Zero-Risk Consolidation Launching (DRY_RUN={DRY_RUN}) ---")
-    log_data = []
-    mismatch_data = []
+    The rule: after stripping punctuation and lowercasing, ``proposed``
+    must equal ``current`` OR be a substring of ``current``. This
+    successfully merges ``Eminem feat. Dr. Dre`` into ``Eminem``, but
+    blocks an accidental merge into ``Dr. Dre``.
+    """
+    if not proposed or not current:
+        return False
+    p = re.sub(r"\W+", "", proposed).lower()
+    c = re.sub(r"\W+", "", current).lower()
+    return p == c or p in c
+
+
+def log_event(
+    log_data: list,
+    action: str,
+    src: Path | str,
+    dst: Path | str,
+    rationale: str,
+    confidence: str,
+) -> None:
+    log_data.append(
+        {
+            "timestamp": datetime.now().isoformat(),
+            "action": action,
+            "source": str(src),
+            "destination": str(dst),
+            "rationale": rationale,
+            "confidence": confidence,
+        }
+    )
+
+
+def consolidate() -> None:
+    """Walk every language subtree under ``SORTED_ROOT`` and merge folders."""
+    print(f"--- Phase 3A: Artist consolidation (DRY_RUN={DRY_RUN}) ---")
+    config.require_music_root()
+    config.ensure_dirs()
+
+    log_data: list = []
+    mismatch_data: list = []
     move_count = 0
-    flagged_count = 0
-    skip_count = 0
-    
-    for lang in LANGUAGES:
-        lang_path = SORTED_ROOT / lang
-        if not lang_path.exists(): continue
-        
+
+    if not config.SORTED_ROOT.exists():
+        print(f"[error] SORTED_ROOT does not exist: {config.SORTED_ROOT}")
+        return
+
+    # Language subfolders = immediate children of SORTED_ROOT (any language).
+    for lang_path in sorted(config.SORTED_ROOT.iterdir()):
+        if not lang_path.is_dir() or lang_path.name in config.SKIP_DIRNAMES:
+            continue
+        lang = lang_path.name
+        if lang == "Unidentified":
+            continue  # handled elsewhere
+
         print(f"\nScanning {lang}...")
-        for root, dirs, files in os.walk(lang_path):
+        for root, _dirs, files in os.walk(lang_path):
             current_folder = Path(root).name
-            if current_folder == lang: continue # Skip the root lang dir
-            
-            print(f"  Processing folder: {current_folder}...")
-            is_site_folder = "www." in current_folder or "Pagalworld" in current_folder or "Songs.PK" in current_folder
-            
+            if current_folder == lang:
+                continue  # skip the language root itself
+
+            is_site_folder = (
+                "www." in current_folder
+                or "Pagalworld" in current_folder
+                or "Songs.PK" in current_folder
+                or "Mr-Jatt" in current_folder
+                or "SongsLover" in current_folder
+            )
+
             for file in sorted(files):
-                if not file.lower().endswith(('.mp3', '.flac')): continue
+                if not file.lower().endswith(MUSIC_EXTS):
+                    continue
                 file_path = Path(root) / file
-                
-                # --- PURE FOLDER OVERRIDE ---
-                # If the folder itself is a known variant, we FORCE merge everything inside it!
+
+                # --- Folder override --------------------------------
                 folder_override = None
                 for key, val in MASTER_ARTIST_MAP.items():
                     if current_folder.upper() == key.upper():
                         folder_override = val
                         break
-                        
+
                 if folder_override:
                     proposed_artist = folder_override
-                    rationale = "Master Artist Dictionary (Folder Name Override)"
+                    rationale = "Master artist map (folder override)"
                     confidence = "Absolute"
-                    
                 else:
-                    # --- FAST PATH: Check tags FIRST without hashing ---
+                    # --- Fast path: trust existing tag ---------------
                     proposed_artist = None
-                    rationale = "Metadata Tag (iTunes Polished)"
+                    rationale = "ID3 tag"
                     confidence = "Medium"
-                    
                     try:
-                        audio = EasyID3(file_path) if file.endswith('.mp3') else FLAC(file_path)
-                        tag_artist = audio.get('artist', [None])[0]
+                        audio = EasyID3(file_path) if file.endswith(".mp3") else FLAC(file_path)  # type: ignore[misc]
+                        tag_artist = (audio.get("artist") or [None])[0]
                         if tag_artist:
                             proposed_artist = clean_artist_name(tag_artist)
-                    except:
+                    except Exception:  # noqa: BLE001
                         pass
 
-                    # If Metadata is EXACT match for folder AND it's not a site mess, skip hashing!
                     if proposed_artist == current_folder and not is_site_folder:
-                        # It's already in the PERFECT place!
-                        pass
-                    else:
-                        # --- DEEP IDENTITY PIPELINE: HASHING REQUIRED ---
-                        f_hash = get_file_hash(file_path)
-                        shazam_match = shazam_data.get(f_hash)
-                        
-                        if shazam_match and shazam_match.get('success'):
-                            proposed_artist = clean_artist_name(shazam_match['artist'])
-                            rationale = "Shazam Match (Audio Verified)"
-                            confidence = "High"
-                
-                # --- DECISION LOGIC ---
-                if not proposed_artist or proposed_artist == "Unknown":
-                    log_event(log_data, "SKIP", file_path, "None", "Option B: Insufficient Metadata", "Low")
-                    continue
-                
-                # --- CONSOLIDATION LOGIC ---
-                if confidence != "Absolute" and not is_safe_consolidation(proposed_artist, current_folder):
-                    # Exception: Site folders are always lower-confidence than anything
-                    if is_site_folder:
-                        rationale += " | RESCUING from Site Folder"
-                    else:
-                        # REAL MISMATCH: Shazam artist is entirely different from current folder
-                        mismatch_entry = {
-                            "file": str(file_path.relative_to(SORTED_ROOT)),
-                            "current_folder": current_folder,
-                            "proposed_artist": proposed_artist,
-                            "rationale": rationale
-                        }
-                        mismatch_data.append(mismatch_entry)
-                        log_event(log_data, "FLAGGED", file_path, "None", f"Mismatch: {proposed_artist} vs {current_folder}", "Conflict")
+                        # Already in the right place; don't touch.
                         continue
 
-                # --- PHYSICAL MOVE ---
+                    # --- Deep identity: hash + Shazam ---------------
+                    try:
+                        f_hash = get_file_hash(file_path)
+                    except OSError:
+                        continue
+                    shazam_match = shazam_data.get(f_hash)
+                    if shazam_match and shazam_match.get("success"):
+                        proposed_artist = clean_artist_name(shazam_match["artist"])
+                        rationale = "Shazam match"
+                        confidence = "High"
+
+                if not proposed_artist or proposed_artist == "Unknown":
+                    log_event(
+                        log_data, "SKIP", file_path, "None",
+                        "Insufficient metadata", "Low",
+                    )
+                    continue
+
+                if confidence != "Absolute" and not is_safe_consolidation(
+                    proposed_artist, current_folder
+                ):
+                    if is_site_folder:
+                        rationale += " | rescuing from site folder"
+                    else:
+                        mismatch_data.append(
+                            {
+                                "file": str(file_path.relative_to(config.SORTED_ROOT)),
+                                "current_folder": current_folder,
+                                "proposed_artist": proposed_artist,
+                                "rationale": rationale,
+                            }
+                        )
+                        log_event(
+                            log_data, "FLAGGED", file_path, "None",
+                            f"Mismatch: {proposed_artist} vs {current_folder}",
+                            "Conflict",
+                        )
+                        continue
+
+                # --- Physical move (with sidecar .jpg/.txt) ----------
                 target_dir = lang_path / sanitize_folder_name(proposed_artist)
                 related_files = [file]
-                for ext in ['.jpg', '.txt']:
+                for ext in (".jpg", ".txt"):
                     p_file = file_path.with_suffix(ext)
-                    if p_file.exists(): related_files.append(p_file.name)
-                
+                    if p_file.exists():
+                        related_files.append(p_file.name)
+
                 for f_move in related_files:
                     src = Path(root) / f_move
                     dst = target_dir / f_move
-                    
                     if src == dst:
-                        if f_move.lower().endswith(MUSIC_EXTS):
-                            print(f"    [STAYS] {f_move}")
                         continue
-                    
+
                     if not DRY_RUN:
                         target_dir.mkdir(parents=True, exist_ok=True)
-                        if dst.exists():
-                            count = 1
-                            while dst.exists():
-                                dst = target_dir / f"{Path(f_move).stem} ({count}){Path(f_move).suffix}"
-                                count += 1
+                        counter = 1
+                        while dst.exists():
+                            dst = target_dir / f"{Path(f_move).stem} ({counter}){Path(f_move).suffix}"
+                            counter += 1
                         shutil.move(src, dst)
-                        print(f"  [MOVE] {src.name} -> {proposed_artist}")
+                        print(f"  [MOVE] {src.name} → {proposed_artist}")
                         move_count += 1
-                    
+                    else:
+                        print(f"  [DRY] {src.name} → {proposed_artist}")
+                        move_count += 1
+
                     action_str = "PROPOSED_MOVE" if DRY_RUN else "MOVE"
                     log_event(log_data, action_str, src, dst, rationale, confidence)
-                    if DRY_RUN:
-                        print(f"  [DRY] {src.name} -> {proposed_artist} ({rationale})")
-                        move_count += 1
 
-    # SAVE AUDIT
-    with open(LOG_FILE, 'w', encoding='utf-8') as f: json.dump(log_data, f, indent=2)
-    with open(MISMATCH_FILE, 'w', encoding='utf-8') as f: json.dump(mismatch_data, f, indent=2)
-    print(f"\n--- DONE ---")
-    print(f"Moves: {move_count}")
-    print(f"Logs: {LOG_FILE.name}, Mismatches: {MISMATCH_FILE.name}")
+    with open(LOG_FILE, "w", encoding="utf-8") as fh:
+        json.dump(log_data, fh, indent=2)
+    with open(MISMATCH_FILE, "w", encoding="utf-8") as fh:
+        json.dump(mismatch_data, fh, indent=2)
+
+    print(f"\nDone. Moves: {move_count}")
+    print(f"Audit    : {LOG_FILE}")
+    print(f"Mismatch : {MISMATCH_FILE}")
+
 
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Sonic Phoenix — 3A consolidation")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print planned moves without touching disk.",
+    )
+    args = parser.parse_args()
+    if args.dry_run:
+        DRY_RUN = True  # noqa: F841 — module-level flag used by consolidate()
     consolidate()

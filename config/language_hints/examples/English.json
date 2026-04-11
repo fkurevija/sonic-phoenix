@@ -1,0 +1,37 @@
+{
+    "_comment": "Example English language hint file. Copy to config/language_hints/English.json (drop the 'examples' subfolder) to activate. The pipeline loads every <Language>.json under config/language_hints/ (excluding the examples folder) and uses them in 03A, 03B, 03D, absolute_zero_sort, and common_sense_sort to route ambiguous artists into the right language bucket. The filename (minus .json) is the target language folder name under SORTED_ROOT.",
+    "_schema": {
+        "artists": "list of artist-name substrings; case-insensitive substring match on the folder name",
+        "dna": "list of token-level markers (surnames, phonetic roots) matched against whitespace-split tokens of the artist name",
+        "keywords": "list of broad keyword substrings (e.g. 'rock', 'metal'); case-insensitive substring match",
+        "lang_codes": "list of langdetect codes this profile is compatible with (used by 03D for tiebreaking with NLP detection)"
+    },
+    "artists": [
+        "the beatles",
+        "metallica",
+        "pink floyd",
+        "ed sheeran",
+        "taylor swift",
+        "adele",
+        "coldplay",
+        "radiohead",
+        "led zeppelin",
+        "eminem"
+    ],
+    "dna": [
+        "sheeran",
+        "swift",
+        "lennon",
+        "mccartney",
+        "hetfield"
+    ],
+    "keywords": [
+        "rock",
+        "metal",
+        "pop",
+        "indie",
+        "country",
+        "folk"
+    ],
+    "lang_codes": ["en"]
+}

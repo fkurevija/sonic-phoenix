@@ -1,0 +1,6 @@
+{
+    "_comment": "Optional merge groups consumed by 03F_reorganize_binary.py --merge-languages. Each entry says 'if any of these language folders exist under SORTED_ROOT, merge their contents into the first (target) entry'. Use this when your hint files classified into multiple adjacent buckets you want unified (e.g. Hindi + Urdu + Punjabi into one 'Hindi' bucket). Keys are arbitrary group names; values are ordered lists where item 0 is the merge TARGET and items 1..N are merged INTO it.",
+    "hindi_cluster": ["Hindi", "Urdu", "Punjabi"],
+    "chinese_cluster": ["Chinese", "Mandarin", "Cantonese"],
+    "latin_cluster": ["Spanish", "Portuguese"]
+}

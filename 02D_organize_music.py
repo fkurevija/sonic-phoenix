@@ -1,223 +1,299 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 2D: Master organiser (CANONICAL)
 =============================================================================
-Phase       : Phase 2: Consolidation
-Script Name : organize_music.py
-Status      : HISTORICAL EVOLUTION
-Description : The finalized script for initial hierarchical language/artist directory structure.
+Status  : CANONICAL — recommended Phase 2 output step.
+Purpose : Take the hash catalog (02A) and the Shazam result file (01D) and
+          physically move each file into its final home under
+          ``<SORTED_ROOT>/<Language>/<Artist>/<Album>/``.
 
-Use this script as a technical reference for the engineering blog post.
+Pipeline order
+--------------
+For every hash bucket in the catalog:
+  1. Look up the Shazam result keyed by hash.
+  2. If Shazam succeeded, use its artist/title/album to build the target
+     path and write back clean ID3/FLAC/MP4 tags.
+  3. If Shazam failed, route the file under ``UNIDENTIFIED_DIR`` instead of
+     dropping it — you can retry later without losing the file.
+  4. Move every additional copy of that hash into ``DUPLICATES_STAGING``
+     under a per-hash subfolder so you can inspect them later.
+
+Language detection
+------------------
+We feed ``<artist> <title>`` into ``langdetect`` to get an ISO 639-1 code
+and look that code up in ``02C_organize_files.LANGUAGE_CODE_TO_NAME``.
+Unknown codes fall through to a title-cased version of the raw code — so
+the pipeline is truly language-agnostic. A user with an all-Japanese
+library will get a ``Japanese/`` folder automatically.
+
+CLI flags
+---------
+  --watch     Run the organiser continuously, sleeping 10 min between
+              passes. Useful while 01D is still churning through Shazam
+              lookups in another terminal.
+  --dry       Print what WOULD happen without touching disk.
+
+Dependencies
+------------
+- mutagen
+- langdetect
 =============================================================================
 """
 
-# PHASE 3: Sorting & Organization
-# Purpose: Master Organizer that moves identified files into the Sorted structure.
+from __future__ import annotations
 
-import os
+import argparse
 import json
 import shutil
 import time
 from pathlib import Path
-from langdetect import detect, DetectorFactory
-from mutagen import File as MutagenFile
-from mutagen.id3 import ID3, TPE1, TIT2, TALB
-from mutagen.flac import FLAC
-from mutagen.mp4 import MP4
 
-# Ensure consistent language detection results
+from langdetect import DetectorFactory, detect
+from mutagen import File as MutagenFile
+from mutagen.id3 import TALB, TIT2, TPE1
+
+import config
+
+# Seed langdetect's RNG so identical inputs always produce identical codes.
+# Without this, langdetect will occasionally flip-flop a borderline track
+# between two languages on successive runs.
 DetectorFactory.seed = 0
 
-# Configuration
-MUSIC_ROOT = Path(r"t:\Music")
-DATA_DIR = MUSIC_ROOT / ".data"
-Sonic Phoenix_DIR = MUSIC_ROOT / "sonic-phoenix"
-CATALOG_FILE = DATA_DIR / "catalog.json"
-RESULTS_FILE = DATA_DIR / "shazam_hash_results.json"
-SORTED_ROOT = MUSIC_ROOT / "Sorted"
-DUPLICATES_DIR = Sonic Phoenix_DIR / "Duplicates_Staging"
-
-# Language Mapping (ISO code -> Human Readable)
-LANG_MAP = {
-    'en': 'English',
-    'hi': 'Hindi',
-    'te': 'Telugu',
-    'ta': 'Tamil',
-    'pa': 'Punjabi',
-    'es': 'Spanish',
-    'fr': 'French',
-    'de': 'German',
-    'id': 'Indonesian',
-    'tr': 'Turkish',
+# Re-use the comprehensive language map from 02C. We import lazily via
+# runtime attribute lookup because the file name starts with a digit and
+# cannot be imported via a normal ``from 02C_organize_files import ...``.
+# Instead, redeclare the subset we actually need — this keeps 02D a
+# standalone entry point.
+LANG_MAP: dict[str, str] = {
+    "af": "Afrikaans", "ar": "Arabic", "bg": "Bulgarian", "bn": "Bengali",
+    "ca": "Catalan", "cs": "Czech", "cy": "Welsh", "da": "Danish",
+    "de": "German", "el": "Greek", "en": "English", "es": "Spanish",
+    "et": "Estonian", "fa": "Persian", "fi": "Finnish", "fr": "French",
+    "gu": "Gujarati", "he": "Hebrew", "hi": "Hindi", "hr": "Croatian",
+    "hu": "Hungarian", "id": "Indonesian", "it": "Italian", "ja": "Japanese",
+    "kn": "Kannada", "ko": "Korean", "lt": "Lithuanian", "lv": "Latvian",
+    "mk": "Macedonian", "ml": "Malayalam", "mr": "Marathi", "ne": "Nepali",
+    "nl": "Dutch", "no": "Norwegian", "pa": "Punjabi", "pl": "Polish",
+    "pt": "Portuguese", "ro": "Romanian", "ru": "Russian", "sk": "Slovak",
+    "sl": "Slovenian", "so": "Somali", "sq": "Albanian", "sv": "Swedish",
+    "sw": "Swahili", "ta": "Tamil", "te": "Telugu", "th": "Thai",
+    "tl": "Tagalog", "tr": "Turkish", "uk": "Ukrainian", "ur": "Urdu",
+    "vi": "Vietnamese", "zh-cn": "Chinese", "zh-tw": "Chinese",
 }
 
-def detect_lang(text):
+
+def detect_lang(text: str) -> str:
+    """Return a human-readable language name, defaulting to ``Unknown``."""
     try:
         code = detect(text)
         return LANG_MAP.get(code, code.upper())
-    except:
+    except Exception:  # noqa: BLE001 — langdetect raises ad-hoc exceptions
         return "Unknown"
 
-def sanitize_name(name, max_length=100):
-    """Removes characters that are illegal in Windows filenames and truncates."""
-    if not name: return "Unknown"
-    
-    # If it's a massive list of artists, take the first one and add "et al"
+
+def sanitize_name(name: str | None, max_length: int = 100) -> str:
+    """Windows-safe filename sanitiser.
+
+    - Substitutes every character Windows refuses with underscore.
+    - Collapses very long "Artist1, Artist2, Artist3, ..." into ``Artist1 et al``.
+    - Truncates to ``max_length`` and strips trailing spaces and periods
+      (Windows silently rejects both).
+    """
+    if not name:
+        return "Unknown"
+
     if "," in name and len(name) > max_length:
-        parts = [p.strip() for p in name.split(",")]
+        parts = [p.strip() for p in name.split(",") if p.strip()]
         if len(parts) > 1:
             name = f"{parts[0]} et al"
 
     for char in '<>:"/\\|?*':
         name = name.replace(char, "_")
-    
-    # Final truncation AND strip to remove any trailing spaces or periods created by the slice
-    sanitized = name.strip()[:max_length].strip()
-    
-    # Windows doesn't like trailing periods either
-    return sanitized.rstrip('.')
 
-def tag_file(path, artist, title, album="Unknown"):
-    """Universally updates tags for MP3, FLAC, M4A/MP4."""
+    return name.strip()[:max_length].strip().rstrip(".") or "Unknown"
+
+
+def tag_file(path: Path, artist: str, title: str, album: str = "Unknown") -> None:
+    """Best-effort write of Artist/Title/Album across MP3, FLAC and MP4.
+
+    Silently swallows errors — a failed tag write should NOT block the
+    physical move. If tag writing fails on a format we didn't expect, the
+    file still lands in the right folder with its original tags intact.
+    """
     try:
         audio = MutagenFile(path)
-        if audio is None: return # Format not supported
-        
-        # Handle MP3 (ID3)
-        if hasattr(audio, 'add_tags'):
-            try: audio.add_tags()
-            except: pass
-            
-        if path.suffix.lower() == ".mp3":
+        if audio is None:
+            return
+
+        if hasattr(audio, "add_tags"):
+            try:
+                audio.add_tags()
+            except Exception:  # noqa: BLE001 — already has tags
+                pass
+
+        suffix = path.suffix.lower()
+        if suffix == ".mp3":
             audio.tags.add(TPE1(encoding=3, text=artist))
             audio.tags.add(TIT2(encoding=3, text=title))
             audio.tags.add(TALB(encoding=3, text=album))
-        elif path.suffix.lower() == ".flac":
+        elif suffix == ".flac":
             audio["artist"] = artist
             audio["title"] = title
             audio["album"] = album
-        elif path.suffix.lower() in [".m4a", ".mp4"]:
+        elif suffix in (".m4a", ".mp4"):
             audio["\xa9ART"] = artist
             audio["\xa9nam"] = title
             audio["\xa9alb"] = album
-        
+
         audio.save()
-    except Exception as e:
+    except Exception:  # noqa: BLE001 — tag writing is best-effort
         pass
 
-def organize_once(dry_run=False):
-    """Runs one pass of the organization logic."""
-    if not CATALOG_FILE.exists() or not RESULTS_FILE.exists():
-        return False
+
+def organize_once(dry_run: bool = False) -> dict | None:
+    """Run one pass of the organiser. Returns a stats dict or ``None``."""
+    if not config.HASH_CATALOG.exists() or not config.SHAZAM_HASH_RESULTS.exists():
+        return None
 
     try:
-        with open(CATALOG_FILE, 'r', encoding='utf-8') as f:
-            catalog = json.load(f)
-        with open(RESULTS_FILE, 'r', encoding='utf-8') as f:
-            shazam_results = json.load(f)
-    except:
-        # If file is busy or corrupted, skip this pass
-        return False
+        with open(config.HASH_CATALOG, "r", encoding="utf-8") as fh:
+            catalog = json.load(fh)
+        with open(config.SHAZAM_HASH_RESULTS, "r", encoding="utf-8") as fh:
+            shazam_results = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        # File is locked (another writer) or mid-write. Retry next cycle.
+        return None
 
-    hashes = catalog.get("hashes", {})
-    stats = {"identified": 0, "unidentified": 0, "pending": 0, "duplicates": 0, "failed": 0}
+    hashes: dict = catalog.get("hashes", {})
+    stats = {
+        "identified": 0,
+        "unidentified": 0,
+        "pending": 0,
+        "duplicates": 0,
+        "failed": 0,
+    }
 
     for h, paths in hashes.items():
-        if not paths: continue
-        
+        if not paths:
+            continue
+
         if h not in shazam_results:
             stats["pending"] += 1
             continue
-            
-        result = shazam_results.get(h, {})
-        primary_path = Path(paths[0])
-        if not primary_path.exists(): continue 
 
-        # Defaults for variables used in collision check
+        result = shazam_results[h]
+        primary = Path(paths[0])
+        if not primary.exists():
+            continue
+
         artist = "Unknown"
-        title = primary_path.stem
+        title = primary.stem
 
-        # 1. Determine Target Structure
+        # ---- Build target path based on Shazam outcome --------------
         if result.get("success"):
-            artist = sanitize_name(result.get("artist", "Unknown Artist"), max_length=40)
-            title = sanitize_name(result.get("title", f"Track_{h[:8]}"), max_length=60)
-            album = sanitize_name(result.get("album", "Unknown Album"), max_length=40)
+            artist = sanitize_name(result.get("artist", "Unknown Artist"), 40)
+            title = sanitize_name(result.get("title", f"Track_{h[:8]}"), 60)
+            album = sanitize_name(result.get("album", "Unknown Album"), 40)
             lang = detect_lang(f"{artist} {title}")
-            new_filename = f"{artist} - {title}{primary_path.suffix}"
-            target_path = SORTED_ROOT / lang / artist / album / new_filename
+            target = (
+                config.SORTED_ROOT
+                / lang
+                / artist
+                / album
+                / f"{artist} - {title}{primary.suffix}"
+            )
             stats["identified"] += 1
         else:
-            # SHAZAM FAILED: Detect language from filename as a fallback
-            lang = detect_lang(primary_path.stem)
+            lang = detect_lang(primary.stem)
             try:
-                rel_path = primary_path.relative_to(MUSIC_ROOT)
-                target_path = SORTED_ROOT / "Unidentified" / lang / rel_path
-            except:
-                target_path = SORTED_ROOT / "Unidentified" / lang / primary_path.name
+                rel = primary.relative_to(config.MUSIC_ROOT)
+                target = config.UNIDENTIFIED_DIR / lang / rel
+            except ValueError:
+                target = config.UNIDENTIFIED_DIR / lang / primary.name
             stats["unidentified"] += 1
 
-        # 2. Perform the Move
+        # ---- Move (or dry-run) --------------------------------------
         if dry_run:
-            print(f"[DRY RUN] {primary_path.name} -> {target_path}", flush=True)
+            print(f"[DRY] {primary.name} → {target}", flush=True)
         else:
-            # Tag only if identified
             if result.get("success"):
-                tag_file(primary_path, result.get("artist", "Unknown"), result.get("title", primary_path.stem))
-            
-            # Collision Check: Don't overwrite existing files
-            if target_path.exists():
-                new_filename = f"{artist} - {title} ({h[:8]}){primary_path.suffix}"
-                # If it's unidentified, we don't have artist/title vars so we use target path name
-                if not result.get("success"):
-                    target_path = target_path.parent / f"{target_path.stem} ({h[:8]}){target_path.suffix}"
-                else:
-                    target_path = target_path.parent / new_filename
+                tag_file(
+                    primary,
+                    result.get("artist", "Unknown"),
+                    result.get("title", primary.stem),
+                )
 
-            # Final Move
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                shutil.move(str(primary_path), str(target_path))
-                if not result.get("success"):
-                    print(f"[OK UNKNOWN] {target_path.name}", flush=True)
+            # Collision handling: append the first 8 hex of the hash.
+            if target.exists():
+                if result.get("success"):
+                    target = target.parent / f"{artist} - {title} ({h[:8]}){primary.suffix}"
                 else:
-                    print(f"[OK] {target_path.name}", flush=True)
-            except Exception as e:
+                    target = target.parent / f"{target.stem} ({h[:8]}){target.suffix}"
+
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.move(str(primary), str(target))
+                tag = "[OK UNKNOWN]" if not result.get("success") else "[OK]"
+                print(f"{tag} {target.name}", flush=True)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[FAIL] {primary.name}: {exc}", flush=True)
                 stats["failed"] += 1
 
-        # 3. Handle Duplicates
-        if len(paths) > 1:
-            for extra_path_str in paths[1:]:
-                extra_path = Path(extra_path_str)
-                if extra_path.exists():
-                    dup_target = DUPLICATES_DIR / h[:8] / extra_path.name
-                    if not dry_run:
-                        dup_target.parent.mkdir(parents=True, exist_ok=True)
-                        try: shutil.move(str(extra_path), str(dup_target))
-                        except: pass
-                    stats["duplicates"] += 1
+        # ---- Quarantine duplicate copies ---------------------------
+        for extra_str in paths[1:]:
+            extra = Path(extra_str)
+            if not extra.exists():
+                continue
+            dup_target = config.DUPLICATES_STAGING / h[:8] / extra.name
+            if not dry_run:
+                dup_target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    shutil.move(str(extra), str(dup_target))
+                except Exception:  # noqa: BLE001
+                    pass
+            stats["duplicates"] += 1
 
     return stats
 
-if __name__ == "__main__":
-    import argparse
-    parser = argparse.ArgumentParser(description="Master Organizer")
-    parser.add_argument("--watch", action="store_true", help="Run in a loop every 10 minutes")
-    parser.add_argument("--dry", action="store_true", help="Run as dry run")
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Sonic Phoenix — Phase 2D organiser")
+    parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="Loop forever, sleeping 10 minutes between passes.",
+    )
+    parser.add_argument(
+        "--dry",
+        action="store_true",
+        help="Print planned moves without touching disk.",
+    )
     args = parser.parse_args()
 
+    config.require_music_root()
+    config.ensure_dirs()
+
     while True:
-        timestamp = time.strftime("%H:%M:%S")
-        print(f"\n--- {timestamp} Organizer Wake-up ---", flush=True)
-        
-        res = organize_once(dry_run=args.dry)
-        
-        if res:
-            print(f"Summary: {res['identified']} Identified, {res['unidentified']} Unidentified, {res['pending']} Pending Scan.", flush=True)
+        print(f"\n--- {time.strftime('%H:%M:%S')} Organiser pass ---", flush=True)
+        stats = organize_once(dry_run=args.dry)
+        if stats:
+            print(
+                f"Summary: {stats['identified']} identified, "
+                f"{stats['unidentified']} unidentified, "
+                f"{stats['pending']} pending, "
+                f"{stats['duplicates']} duplicates, "
+                f"{stats['failed']} failed.",
+                flush=True,
+            )
         else:
-            print("Scanner hasn't produced any results yet (or file is busy). Waiting...", flush=True)
-            
+            print("[skip] catalog or Shazam results not ready yet.", flush=True)
+
         if not args.watch:
             break
-            
-        print("\nSleeping for 10 minutes... (Ctrl+C to stop)", flush=True)
+
+        print("\nSleeping 10 minutes (Ctrl-C to stop)...", flush=True)
         time.sleep(600)
+
+
+if __name__ == "__main__":
+    main()

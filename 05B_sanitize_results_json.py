@@ -1,63 +1,79 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 5B: Shazam results sanitiser
 =============================================================================
-Phase       : Phase 5: Cleaning
-Script Name : sanitize_results_json.py
-Status      : HISTORICAL EVOLUTION
-Description : Stripping out junk metadata tags before final migration.
+Status : UTILITY — run after a Shazam pass if you want shorter, sortable
+         artist/title strings before the migration step. Safe to run any
+         number of times; it operates only on already-identified records.
+Run if : You want to bound the length of artist/title strings used by
+         downstream sorting (Phase 5G migration uses these for folder
+         names, so trimming them here keeps the filesystem tidy).
 
-Use this script as a technical reference for the engineering blog post.
+What it does
+------------
+For every record in ``SHAZAM_HASH_RESULTS`` whose ``"success"`` flag is
+true:
+- If the artist contains a long comma-separated list of features
+  (e.g. "A, B, C, D, E ..."), collapse it to ``"A et al"``.
+- Truncate the artist to 40 characters and the title to 60 characters.
+- Strip leading/trailing whitespace.
+
+The Shazam API occasionally returns very long names for soundtracks
+("Hans Zimmer, John Powell, James Newton Howard, ..."), and Windows path
+length limits make those a real problem during migration.
 =============================================================================
 """
 
+from __future__ import annotations
+
 import json
-from pathlib import Path
 
-# Configuration
-MUSIC_ROOT = Path(r"t:\Music")
-Sonic Phoenix_DIR = MUSIC_ROOT / "sonic-phoenix"
-RESULTS_FILE = Sonic Phoenix_DIR / "shazam_hash_results.json"
+import config
 
-def sanitize_string(name, max_length=50):
-    if not name: return "Unknown"
-    
-    # Handle long comma lists
+
+def sanitize_string(name: str | None, max_length: int = 50) -> str:
+    """Trim and collapse a long comma-separated artist list."""
+    if not name:
+        return "Unknown"
     if "," in name and len(name) > max_length:
         parts = [p.strip() for p in name.split(",")]
         if len(parts) > 1:
             name = f"{parts[0]} et al"
-            
-    # Final truncation
     return name.strip()[:max_length]
 
-def sanitize_results():
-    if not RESULTS_FILE.exists():
-        print("No results file found to sanitize.")
+
+def sanitize_results() -> None:
+    print("--- Phase 5B: Shazam results sanitiser ---")
+    config.require_music_root()
+
+    if not config.SHAZAM_HASH_RESULTS.exists():
+        print(f"[info] {config.SHAZAM_HASH_RESULTS} not found — nothing to do.")
         return
 
-    print("Sanitizing shazam_hash_results.json...")
-    with open(RESULTS_FILE, 'r', encoding='utf-8') as f:
-        results = json.load(f)
+    print(f"Sanitising {config.SHAZAM_HASH_RESULTS}...")
+    results = json.loads(config.SHAZAM_HASH_RESULTS.read_text(encoding="utf-8"))
 
     count = 0
-    for h, data in results.items():
-        if data.get("success"):
-            old_artist = data.get("artist", "")
-            old_title = data.get("title", "")
-            
-            new_artist = sanitize_string(old_artist, 40)
-            new_title = sanitize_string(old_title, 60)
-            
-            if new_artist != old_artist or new_title != old_title:
-                data["artist"] = new_artist
-                data["title"] = new_title
-                count += 1
+    for _h, data in results.items():
+        if not isinstance(data, dict) or not data.get("success"):
+            continue
 
-    with open(RESULTS_FILE, 'w', encoding='utf-8') as f:
-        json.dump(results, f, indent=4)
+        old_artist = data.get("artist", "")
+        old_title = data.get("title", "")
 
-    print(f"Sanitization complete! Updated {count} records with shorter names.")
+        new_artist = sanitize_string(old_artist, 40)
+        new_title = sanitize_string(old_title, 60)
+
+        if new_artist != old_artist or new_title != old_title:
+            data["artist"] = new_artist
+            data["title"] = new_title
+            count += 1
+
+    config.SHAZAM_HASH_RESULTS.write_text(
+        json.dumps(results, indent=4), encoding="utf-8"
+    )
+    print(f"[ok] updated {count} records.")
+
 
 if __name__ == "__main__":
     sanitize_results()

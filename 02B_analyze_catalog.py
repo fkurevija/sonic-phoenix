@@ -1,39 +1,46 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 2B: Catalog analytics (read-only)
 =============================================================================
-Phase       : Phase 2: Consolidation
-Script Name : analyze_catalog.py
-Status      : HISTORICAL EVOLUTION
-Description : Quick analytic script to parse the JSON and spot misaligned tracks before movement.
+Status  : UTILITY — small reporter; safe to run any time after Phase 2A.
+Purpose : Print summary stats from the SHA-256 catalog produced by 02A.
 
-Use this script as a technical reference for the engineering blog post.
+Use this to answer:
+  - How many audio files did I catalog?
+  - How many unique recordings do I actually have?
+  - How many duplicate copies can the pipeline save on via hash dedup?
+
+Read-only. Never touches your files.
 =============================================================================
 """
 
-# PHASE 1: Cataloging & Metadata Extraction
-# Purpose: Quick analysis of the catalog to identify unique vs duplicate files.
+from __future__ import annotations
 
 import json
-from pathlib import Path
 
-CATALOG_FILE = Path(r"t:\Music\.data\catalog.json")
+import config
 
-def analyze():
-    if not CATALOG_FILE.exists():
-        print("Catalog not found.")
+
+def analyze() -> None:
+    if not config.HASH_CATALOG.exists():
+        print(f"[error] {config.HASH_CATALOG} not found — run 02A first.")
         return
-        
-    with open(CATALOG_FILE, 'r', encoding='utf-8') as f:
-        data = json.load(f)
-        
-    total_files = len(data.get('files', []))
-    hashes = data.get('hashes', {})
+
+    with open(config.HASH_CATALOG, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+
+    total_files = len(data.get("files", []))
+    hashes = data.get("hashes", {})
     unique_hashes = len(hashes)
-    
-    print(f"Total files: {total_files}")
-    print(f"Unique files (by hash): {unique_hashes}")
-    print(f"Duplicate files to skip: {total_files - unique_hashes}")
+
+    print("--- Phase 2B: Catalog analytics ---")
+    print(f"Total files           : {total_files}")
+    print(f"Unique by SHA-256     : {unique_hashes}")
+    print(f"Duplicate copies      : {total_files - unique_hashes}")
+    if total_files:
+        rate = 100.0 * (total_files - unique_hashes) / total_files
+        print(f"Dup ratio             : {rate:.1f}%")
+
 
 if __name__ == "__main__":
     analyze()

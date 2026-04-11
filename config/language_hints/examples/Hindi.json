@@ -1,0 +1,45 @@
+{
+    "_comment": "Example Hindi language hint file. This was the use-case that motivated the hint system: langdetect can't tell Latin-script transliterated Hindi apart from English, so we use this file to explicitly route Bollywood / Bhangra / Punjabi-pop artists into a Hindi folder. Copy to config/language_hints/Hindi.json to activate.",
+    "artists": [
+        "arijit singh",
+        "shreya ghoshal",
+        "a.r. rahman",
+        "lata mangeshkar",
+        "kishore kumar",
+        "vishal-shekhar",
+        "shankar-ehsaan-loy",
+        "pritam",
+        "amit trivedi",
+        "sachin-jigar",
+        "mithoon",
+        "salim-sulaiman",
+        "jatin-lalit",
+        "nadeem-shravan",
+        "yo yo honey singh",
+        "badshah",
+        "diljit dosanjh",
+        "guru randhawa",
+        "neha kakkar"
+    ],
+    "dna": [
+        "sharma",
+        "kapoor",
+        "khan",
+        "chopra",
+        "kaur",
+        "singh",
+        "yadav",
+        "verma"
+    ],
+    "keywords": [
+        "bolly",
+        "bollywood",
+        "hindi",
+        "punjabi",
+        "desi",
+        "bhangra",
+        "filmi",
+        "qawwali"
+    ],
+    "lang_codes": ["hi", "ur", "pa"]
+}

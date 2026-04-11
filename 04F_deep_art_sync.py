@@ -1,146 +1,179 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 4F: Deep art sync (orphan recovery + HD fetch)
 =============================================================================
-Phase       : Phase 4: Enrichment
-Script Name : deep_art_sync.py
-Status      : HISTORICAL EVOLUTION
-Description : Targeted forced-sync to grab 1000x1000px artwork covering API failures.
+Status : HISTORICAL — second-generation art tool. Superseded by 04I,
+         but the orphan-art recovery pass here is unique and worth
+         keeping as a reference.
+Run if : You suspect the original (pre-sort) library still has hand-
+         picked album art lying around in folders the 04E pass did not
+         match. This script does a more aggressive
+         "Artist/Album lower-cased name match" lookup.
 
-Use this script as a technical reference for the engineering blog post.
+What it does
+------------
+1. **Index Sorted/.** Builds a dictionary keyed by ``"<artist>/<album>"``
+   (lower-cased) → absolute path of every ``Lang/Artist/Album`` folder
+   it finds under ``SORTED_ROOT``.
+2. **Orphan recovery.** Walks the rest of ``MUSIC_ROOT`` (skipping safe
+   directories) looking for image files inside folders whose two-part
+   tail (``parent/folder``) matches an entry in the index. Matches are
+   copied across.
+3. **HD cover fetch.** For every ``Lang/Artist/Album`` folder that does
+   not yet have a ``cover.jpg`` / ``folder.jpg`` / ``albumart.jpg``,
+   queries iTunes for the artist+album and downloads the result.
+4. **Cleanup.** Prunes empty folders under ``MUSIC_ROOT``.
+
+Note: this script reads/writes the filesystem only — no Shazam state
+files needed.
 =============================================================================
 """
 
-# PHASE 2: Identification & Enrichment
-# Purpose: Final Deep Art Sync and HD cover fetch.
+from __future__ import annotations
 
-import os
 import json
+import os
 import shutil
-import urllib.request
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
-# Configuration
-MUSIC_ROOT = Path(r"t:\Music")
-Sonic Phoenix_DIR = MUSIC_ROOT / "sonic-phoenix"
-SORTED_ROOT = MUSIC_ROOT / "Sorted"
+import config
 
-IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.bmp', '.gif', '.tif', '.tiff'}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff"}
+GOOD_COVER_NAMES = {"cover.jpg", "folder.jpg", "albumart.jpg"}
 
-def fetch_itunes_art(artist, album):
+
+def fetch_itunes_art(artist: str, album: str) -> str | None:
     try:
         query = f"{artist} {album}"
-        url = f"https://itunes.apple.com/search?term={urllib.parse.quote(query)}&entity=album&limit=1"
-        with urllib.request.urlopen(url) as response:
+        url = (
+            "https://itunes.apple.com/search?"
+            f"term={urllib.parse.quote(query)}&entity=album&limit=1"
+        )
+        with urllib.request.urlopen(
+            url, timeout=config.NETWORK_TIMEOUT_SECONDS
+        ) as response:
             data = json.loads(response.read().decode())
-            if data['resultCount'] > 0:
-                art_url = data['results'][0]['artworkUrl100'].replace("100x100bb", "600x600bb")
-                return art_url
-    except: pass
+        if data.get("resultCount", 0) > 0:
+            return data["results"][0]["artworkUrl100"].replace(
+                "100x100bb", "600x600bb"
+            )
+    except Exception:  # noqa: BLE001
+        pass
     return None
 
-def deep_art_sync():
-    print("--- Final Deep Art Sync & HD Fetch Started ---")
-    
-    stats = {"local_migrated": 0, "fetched": 0}
-    
-    # 1. Build a map of all "Sorted" folders by their name (Artist and Album)
-    # We map "Artist/Album" -> Absolute Path
-    sorted_map = {}
-    print("[1/3] Indexing Sorted Library...")
-    for root, dirs, files in os.walk(SORTED_ROOT):
-        path = Path(root)
-        if path.parent == SORTED_ROOT: continue # Skip language roots
-        if path.parent.parent == SORTED_ROOT: # This is likely an Artist folder
-            pass
-        if len(path.relative_to(SORTED_ROOT).parts) >= 3:
-            # Structure: Lang/Artist/Album
-            parts = path.relative_to(SORTED_ROOT).parts
-            artist_album = f"{parts[1].lower()}/{parts[2].lower()}"
-            sorted_map[artist_album] = path
 
-    # 2. Crawl OLD folders for orphan art
-    print("[2/3] Migrating Orphaned Art from Old Library...")
-    skip_dirs = {"sonic-phoenix", "Sorted", ".agents", ".venv", "Duplicates_Staging", "ffmpeg"}
-    
-    for root, dirs, files in os.walk(MUSIC_ROOT):
+def cleanup_dirs(root_path: Path) -> None:
+    skip = config.SKIP_DIRNAMES
+    for root, _dirs, _files in os.walk(root_path, topdown=False):
         current_dir = Path(root)
-        if any(skip in current_dir.parts for skip in skip_dirs):
+        if any(part in skip for part in current_dir.parts):
             continue
-            
-        # Check if this folder has art
-        images = [f for f in files if Path(f).suffix.lower() in IMAGE_EXTS]
-        if not images: continue
-        
-        # Try to match this folder to a Sorted folder
-        # Strategy: Best matching parts
-        parts = current_dir.relative_to(MUSIC_ROOT).parts
-        found_target = None
-        
-        if len(parts) >= 2:
-            key = f"{parts[-2].lower()}/{parts[-1].lower()}"
-            found_target = sorted_map.get(key)
-        elif len(parts) == 1:
-            # Just an artist folder? Move to any matching artist folder?
-            # We'll stick to Artist/Album for safety unless specified
-            pass
-            
-        if found_target:
-            for img in images:
-                src = current_dir / img
-                dst = found_target / img
-                if not dst.exists():
-                    try:
-                        shutil.copy2(src, dst)
-                        stats["local_migrated"] += 1
-                        print(f"[SYNC] {img} -> {found_target.name}")
-                    except: pass
-
-    # 3. Aggressive HD Fetching
-    print("[3/3] Fetching Missing/High-Res Art from iTunes...")
-    processed_albums = set()
-    for root, dirs, files in os.walk(SORTED_ROOT):
-        path = Path(root)
-        parts = path.relative_to(SORTED_ROOT).parts
-        if len(parts) == 3: # Lang/Artist/Album
-            lang, artist, album = parts
-            if artist.lower() == "unknown" or album.lower() == "unknown album": continue
-            
-            # Check if we already have a "good" cover
-            existing_images = [f for f in files if Path(f).suffix.lower() in IMAGE_EXTS]
-            has_good_cover = any(f.lower() in ["cover.jpg", "folder.jpg", "albumart.jpg"] for f in existing_images)
-            
-            if not has_good_cover:
-                print(f"[SEARCH] Fetching HD cover: {artist} - {album}")
-                art_url = fetch_itunes_art(artist, album)
-                if art_url:
-                    try:
-                        dest_art = path / "cover.jpg"
-                        urllib.request.urlretrieve(art_url, dest_art)
-                        stats["fetched"] += 1
-                        print(f"[HD] Saved official cover to {album}")
-                    except: pass
-                    
-    # Final Cleanup
-    print("\n[CLEANUP] Final pruning of empty folders...")
-    cleanup_dirs(MUSIC_ROOT)
-    
-    print(f"\n--- Deep Art Sync Complete ---")
-    print(f"Orphaned Art Recovered: {stats['local_migrated']}")
-    print(f"High-Res Covers Fetched: {stats['fetched']}")
-
-def cleanup_dirs(root_path):
-    skip_dirs = {"sonic-phoenix", "Sorted", ".agents", ".venv", "Duplicates_Staging", "ffmpeg"}
-    for root, dirs, files in os.walk(root_path, topdown=False):
-        current_dir = Path(root)
-        if any(skip in current_dir.parts for skip in skip_dirs):
+        if current_dir == root_path:
             continue
-        if not os.listdir(root):
-            try:
+        try:
+            if not os.listdir(root):
                 os.rmdir(root)
-                print(f"[CLEANUP] Deleted empty folder: {root}")
-            except: pass
+                print(f"[CLEANUP] {root}")
+        except OSError:
+            pass
+
+
+def deep_art_sync() -> None:
+    print("--- Phase 4F: Deep art sync ---")
+    config.require_music_root()
+
+    if not config.SORTED_ROOT.exists():
+        print(f"[error] {config.SORTED_ROOT} does not exist.")
+        return
+
+    stats = {"local_migrated": 0, "fetched": 0}
+
+    # ---- 1. Index every Lang/Artist/Album folder under SORTED_ROOT ----
+    print("[1/3] Indexing sorted library...")
+    sorted_map: dict[str, Path] = {}
+    for root, _dirs, _files in os.walk(config.SORTED_ROOT):
+        path = Path(root)
+        try:
+            rel = path.relative_to(config.SORTED_ROOT).parts
+        except ValueError:
+            continue
+        if len(rel) >= 3:
+            # rel = (Lang, Artist, Album, ...) — use Artist/Album as key.
+            key = f"{rel[1].lower()}/{rel[2].lower()}"
+            sorted_map[key] = path
+
+    # ---- 2. Walk MUSIC_ROOT looking for orphaned art ----
+    print("[2/3] Migrating orphaned art...")
+    for root, dirs, files in os.walk(config.MUSIC_ROOT):
+        current_dir = Path(root)
+        # Prune walk inside safe dirs.
+        dirs[:] = [d for d in dirs if d not in config.SKIP_DIRNAMES]
+        if any(part in config.SKIP_DIRNAMES for part in current_dir.parts):
+            continue
+
+        images = [f for f in files if Path(f).suffix.lower() in IMAGE_EXTS]
+        if not images:
+            continue
+
+        try:
+            parts = current_dir.relative_to(config.MUSIC_ROOT).parts
+        except ValueError:
+            continue
+        if len(parts) < 2:
+            continue
+
+        key = f"{parts[-2].lower()}/{parts[-1].lower()}"
+        target = sorted_map.get(key)
+        if not target:
+            continue
+
+        for img in images:
+            src = current_dir / img
+            dst = target / img
+            if not dst.exists():
+                try:
+                    shutil.copy2(src, dst)
+                    stats["local_migrated"] += 1
+                    print(f"[SYNC] {img} -> {target.name}")
+                except OSError:
+                    pass
+
+    # ---- 3. iTunes HD fetch for albums missing a canonical cover ----
+    print("[3/3] Fetching missing HD covers...")
+    for root, _dirs, files in os.walk(config.SORTED_ROOT):
+        path = Path(root)
+        try:
+            parts = path.relative_to(config.SORTED_ROOT).parts
+        except ValueError:
+            continue
+        if len(parts) != 3:
+            continue
+        _lang, artist, album = parts
+        if artist.lower() == "unknown" or album.lower() == "unknown album":
+            continue
+
+        if any(f.lower() in GOOD_COVER_NAMES for f in files):
+            continue
+
+        print(f"[SEARCH] {artist} - {album}")
+        art_url = fetch_itunes_art(artist, album)
+        if art_url:
+            try:
+                urllib.request.urlretrieve(art_url, path / "cover.jpg")
+                stats["fetched"] += 1
+                print(f"[HD] {album}")
+            except OSError:
+                pass
+
+    print("\n[CLEANUP] Pruning empty folders...")
+    cleanup_dirs(config.MUSIC_ROOT)
+
+    print("\n--- Deep art sync complete ---")
+    print(f"  orphan art recovered : {stats['local_migrated']}")
+    print(f"  HD covers fetched    : {stats['fetched']}")
+
 
 if __name__ == "__main__":
     deep_art_sync()

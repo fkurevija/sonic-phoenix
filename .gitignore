@@ -21,6 +21,13 @@ ffmpeg/
 mismatch_report.json
 catalog.json
 
+# Re-include the language hint configuration files. These are part of
+# the repo and MUST be committed; the blanket *.json above would
+# otherwise hide them.
+!config/
+!config/**/*.json
+!config/**/*.md
+
 # 4. Workspace Staging
 Duplicates_Staging/
 Unidentified/

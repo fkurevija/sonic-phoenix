@@ -1,208 +1,241 @@
 """
 =============================================================================
-GEKRO BLOG ARCHIVE HEADER
+Sonic Phoenix — Phase 4H: Polish + enrich (v5, HISTORICAL)
 =============================================================================
-Phase       : Phase 4: Enrichment
-Script Name : polish_and_enrich_v5.py
-Status      : HISTORICAL EVOLUTION
-Description : Version 5 addressing Mutagen saving bugs and ID3 version mismatch crashes.
+Status : HISTORICAL — fifth-iteration master polisher. The "strict
+         subset match" function in here is the direct ancestor of the
+         matcher used in 04I (the canonical script). Keep this file as
+         the cleanest reference implementation of the matcher logic.
+Run if : You want a single-threaded, easy-to-debug version of the
+         polisher. For real bulk runs, use 04I.
 
-Use this script as a technical reference for the engineering blog post.
+Improvements over 04G
+---------------------
+- ``denoise()`` regex catches more cdrip/torrent-site domains
+  (jaynyctorrents, mp3zica, mr-jatt, wapking, freshmaza, etc.)
+- ``clean_alpha()`` strips everything except a-z0-9 so substring
+  matches survive collaboration suffixes
+  ("Eminem" vs "Eminem, RBX & Sticky Fingaz")
+- ``is_match()`` requires *both* artist and title to match (substring or
+  >0.75 fuzzy ratio), with one carve-out for the inverted case where
+  the filename swapped artist and title
+- Detects "Unknown / Various / NoArtist / Soundtrack" placeholders and
+  forces a filename re-parse
+- Walks every language folder under SORTED_ROOT (the original was
+  hardcoded to English/Hindi)
 =============================================================================
 """
 
-# PHASE 2: Identification & Enrichment (Internal Phase 15.5)
-# Purpose: Master Polisher v5 with deep diagnostics.
+from __future__ import annotations
 
-import os
-import json
-import time
-import urllib.request
-import urllib.parse
 import difflib
+import json
+import os
 import re
+import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
+
 from mutagen.easyid3 import EasyID3
-from mutagen.flac import FLAC
 
-# Configuration
-SORTED_ROOT = Path(r"t:\Music\Sorted")
-DATA_DIR = SORTED_ROOT.parent / ".data"
-PROGRESS_FILE = DATA_DIR / "enrichment_progress_v3.json"
+import config
 
-# API Endpoints
 ITUNES_URL = "https://itunes.apple.com/search"
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
 
-# JUNK RADAR (Nuclear Domain Update for v6)
 JUNK_PATTERNS = [
-    r'(www\.)?[a-zA-Z0-9-]+\.(com|net|org|pk|in|me|biz|info|co|uk|cc|us)(\.[a-zA-Z]{2})?',
-    r'jaynyctorrents', r'mp3zica', r'mr-jatt', r'wapking', r'freshmaza',
-    r'songslover', r'pagalworld', r'djmaza', r'mp3mad', r'hungamatime',
-    r'\[.*?\]', r'\(.*?\)', 
-    r'128kbps', r'320kbps', r'vbr', r'hq', r'cdrip',
-    r'official video', r'full song', r'remix by.*', r'dj .* remix',
-    r'kbps', r'original clean', r'exclusive',
+    r"(www\.)?[a-zA-Z0-9-]+\.(com|net|org|pk|in|me|biz|info|co|uk|cc|us)(\.[a-zA-Z]{2})?",
+    r"jaynyctorrents", r"mp3zica", r"mr-jatt", r"wapking", r"freshmaza",
+    r"songslover", r"pagalworld", r"djmaza", r"mp3mad", r"hungamatime",
+    r"\[.*?\]", r"\(.*?\)",
+    r"128kbps", r"320kbps", r"vbr", r"hq", r"cdrip",
+    r"official video", r"full song", r"remix by.*", r"dj .* remix",
+    r"kbps", r"original clean", r"exclusive",
 ]
 
-def denoise(text):
-    if not text: return ""
-    clean = text
-    # Strip leading track numbers and trailing hyphens
-    clean = re.sub(r'^(\d+[-.])+\s*', '', clean)
+PLACEHOLDER_TOKENS = ("unknown", "noartist", "various", "soundtrack")
+
+
+def denoise(text: str | None) -> str:
+    if not text:
+        return ""
+    clean = re.sub(r"^(\d+[-.])+\s*", "", text)
     for pattern in JUNK_PATTERNS:
-        clean = re.sub(pattern, '', clean, flags=re.IGNORECASE)
-    # Clean redundant spaces/punctuation
-    clean = re.sub(r'\s+', ' ', clean).strip(' -_')
-    return clean
+        clean = re.sub(pattern, "", clean, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", clean).strip(" -_")
 
-def clean_alpha(s):
-    """Strip all non-alphanumeric chars for bulletproof substring matching."""
-    return re.sub(r'[^a-z0-9]', '', s.lower())
 
-def get_fuzzy_ratio(s1, s2):
-    return difflib.SequenceMatcher(None, s1.lower(), s2.lower()).ratio()
+def clean_alpha(s: str) -> str:
+    """Strip everything but ``[a-z0-9]`` for bulletproof substring matching."""
+    return re.sub(r"[^a-z0-9]", "", s.lower())
 
-def is_match(q_art, q_tit, r_art, r_tit):
-    """v6 Strict Subset Match: Handles collaborations and exact substring fits."""
+
+def get_fuzzy_ratio(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a.lower(), b.lower()).ratio()
+
+
+def is_match(q_art: str, q_tit: str, r_art: str, r_tit: str) -> bool:
+    """v6 strict subset matcher: artist AND title must agree."""
     c_qa, c_qt = clean_alpha(q_art), clean_alpha(q_tit)
     c_ra, c_rt = clean_alpha(r_art), clean_alpha(r_tit)
-    
-    # Very weak inputs should fail
-    if len(c_qa) < 2 and len(c_qt) < 2: return False
-    
-    # ARTIST: Subset match (e.g. 'eminem' in 'eminemrbxandstickyfingaz') or 80% fuzzy
+
+    if len(c_qa) < 2 and len(c_qt) < 2:
+        return False
+
     art_match = False
-    if len(c_qa) > 2 and (c_qa in c_ra or c_ra in c_qa): art_match = True
-    elif len(c_qa) > 2 and get_fuzzy_ratio(c_qa, c_ra) > 0.75: art_match = True
-    
-    # TITLE: Subset match or 80% fuzzy
+    if len(c_qa) > 2 and (c_qa in c_ra or c_ra in c_qa):
+        art_match = True
+    elif len(c_qa) > 2 and get_fuzzy_ratio(c_qa, c_ra) > 0.75:
+        art_match = True
+
     tit_match = False
-    if len(c_qt) > 2 and (c_qt in c_rt or c_rt in c_qt): tit_match = True
-    elif len(c_qt) > 2 and get_fuzzy_ratio(c_qt, c_rt) > 0.75: tit_match = True
+    if len(c_qt) > 2 and (c_qt in c_rt or c_rt in c_qt):
+        tit_match = True
+    elif len(c_qt) > 2 and get_fuzzy_ratio(c_qt, c_rt) > 0.75:
+        tit_match = True
 
-    # Allow inverted (Title in Artist position) if it perfectly matches the result title
-    inverted_match = len(c_qa) > 2 and (c_qa in c_rt or c_rt in c_qa)
-    
-    return art_match and tit_match or inverted_match
+    # Inverted case: filename had artist and title swapped.
+    inverted = len(c_qa) > 2 and (c_qa in c_rt or c_rt in c_qa)
+    return (art_match and tit_match) or inverted
 
-def get_tags_v6(file_path):
-    artist, title = None, None
+
+def get_tags_v6(file_path: Path) -> tuple[str, str]:
+    artist: str | None = None
+    title: str | None = None
     try:
-        if file_path.suffix.lower() == '.mp3':
+        if file_path.suffix.lower() == ".mp3":
             audio = EasyID3(file_path)
-            artist = audio.get('artist', [None])[0]
-            title = audio.get('title', [None])[0]
-    except: pass
+            artist = (audio.get("artist") or [None])[0]
+            title = (audio.get("title") or [None])[0]
+    except Exception:  # noqa: BLE001
+        pass
 
-    # Normalize Unknowns
-    if artist:
-        check = clean_alpha(artist)
-        if 'unknown' in check or 'noartist' in check or 'various' in check:
-            artist = None
+    if artist and any(tok in clean_alpha(artist) for tok in PLACEHOLDER_TOKENS):
+        artist = None
 
-    # Smart Filename Parsing
     filename = file_path.stem
     if not artist:
-        if ' - ' in filename:
-            parts = filename.split(' - ')
-            artist, title = parts[0], ' '.join(parts[1:])
+        if " - " in filename:
+            parts = filename.split(" - ")
+            artist, title = parts[0], " ".join(parts[1:])
         else:
             artist, title = file_path.parent.name, filename
-    
-    # Normalizing folder names like _Unknown_
-    if artist:
-        chk = clean_alpha(artist)
-        if 'unknown' in chk or 'noartist' in chk or 'soundtrack' in chk: artist = ""
-            
-    return denoise(artist), denoise(title)
 
-def fetch_official_v6(artist, title):
-    """Fetch official metadata with strict subset matching."""
+    if artist and any(tok in clean_alpha(artist) for tok in PLACEHOLDER_TOKENS):
+        artist = ""
+
+    return denoise(artist), denoise(title or "")
+
+
+def fetch_official_v6(artist: str, title: str) -> dict | None:
     queries = [f"{artist} {title}".strip()]
-    if title: queries.append(title)
-    if artist and ',' in artist: queries.append(f"{artist.split(',')[0]} {title}".strip())
-    
+    if title:
+        queries.append(title)
+    if artist and "," in artist:
+        queries.append(f"{artist.split(',')[0]} {title}".strip())
+
     for query in queries:
-        if not query: continue
+        if not query:
+            continue
         try:
-            params = urllib.parse.urlencode({"term": query, "entity": "musicTrack", "limit": 10})
-            url = f"{ITUNES_URL}?{params}"
-            with urllib.request.urlopen(url) as response:
+            params = urllib.parse.urlencode(
+                {"term": query, "entity": "musicTrack", "limit": 10}
+            )
+            with urllib.request.urlopen(
+                f"{ITUNES_URL}?{params}", timeout=config.NETWORK_TIMEOUT_SECONDS
+            ) as response:
                 data = json.loads(response.read().decode())
-                for res in data.get('results', []):
-                    res_art = res.get('artistName', '')
-                    res_tit = res.get('trackName', '')
-                    
-                    if is_match(artist, title, res_art, res_tit):
-                        return {
-                            "artist": res_art, "title": res_tit, 
-                            "album": res.get('collectionName', 'Unknown'),
-                            "art_url": res.get('artworkUrl100', '').replace('100x100', '1000x1000')
-                        }
+            for res in data.get("results", []):
+                if is_match(
+                    artist, title, res.get("artistName", ""), res.get("trackName", "")
+                ):
+                    return {
+                        "artist": res.get("artistName", ""),
+                        "title": res.get("trackName", ""),
+                        "album": res.get("collectionName", "Unknown"),
+                        "art_url": res.get("artworkUrl100", "").replace(
+                            "100x100", "1000x1000"
+                        ),
+                    }
             time.sleep(0.3)
-        except: pass
+        except Exception:  # noqa: BLE001
+            pass
     return None
 
-def polish_v5():
-    print("--- Phase 15.5: Master Polisher v5 (Deep Diagnostics) Started ---")
-    
-    # Collect All Files
-    files = []
-    for lang in [SORTED_ROOT / "English", SORTED_ROOT / "Hindi"]:
-        if lang.exists():
-            for root, _, fnames in os.walk(lang):
-                for f in fnames:
-                    if f.lower().endswith(('.mp3', '.flac')):
-                        files.append(Path(root) / f)
+
+def polish_v5() -> None:
+    print("--- Phase 4H: Polish + enrich v5 ---")
+    config.require_music_root()
+
+    if not config.SORTED_ROOT.exists():
+        print(f"[error] {config.SORTED_ROOT} does not exist.")
+        return
+
+    files: list[Path] = []
+    for root, dirs, fnames in os.walk(config.SORTED_ROOT):
+        dirs[:] = [d for d in dirs if d not in config.SKIP_DIRNAMES]
+        for f in fnames:
+            if f.lower().endswith((".mp3", ".flac")):
+                files.append(Path(root) / f)
 
     total = len(files)
     stats = {"synced": 0, "skipped": 0}
 
     for idx, file_path in enumerate(files):
-        # 1. Parse & Denoise
         artist, title = get_tags_v6(file_path)
-        
-        # Check if already has art/lyrics next to file
-        art_path = file_path.with_suffix('.jpg')
-        lyr_path = file_path.with_suffix('.txt')
-        
-        # Normalize file path checking for unknown variants
+
+        art_path = file_path.with_suffix(".jpg")
+        lyr_path = file_path.with_suffix(".txt")
+
         path_str = clean_alpha(str(file_path))
-        is_clean_path = not any(x in path_str for x in ['unknown', 'noartist', 'songslover', 'pagalworld'])
-        
+        is_clean_path = not any(
+            x in path_str for x in ["unknown", "noartist", "songslover", "pagalworld"]
+        )
+
         if art_path.exists() and lyr_path.exists() and is_clean_path:
-            if idx % 100 == 0: print(f"[{idx}/{total}] Skipping (Clean): {title}")
+            stats["skipped"] += 1
+            if idx % 100 == 0:
+                print(f"[{idx}/{total}] skip (clean): {title}")
             continue
 
-        print(f"[{idx}/{total}] Checking: '{artist}' - '{title}'")
-        
+        print(f"[{idx}/{total}] '{artist}' - '{title}'")
+
         meta = fetch_official_v6(artist, title)
         if meta:
-            # Sync Tags
             try:
-                if file_path.suffix.lower() == '.mp3':
+                if file_path.suffix.lower() == ".mp3":
                     audio = EasyID3(file_path)
-                    audio['artist'], audio['title'], audio['album'] = meta['artist'], meta['title'], meta['album']
+                    audio["artist"] = meta["artist"]
+                    audio["title"] = meta["title"]
+                    audio["album"] = meta["album"]
                     audio.save()
-                
-                # Fetch Assets
-                if not art_path.exists(): urllib.request.urlretrieve(meta['art_url'], art_path)
-                
-                # Rename
-                clean_t = "".join([c for c in meta['title'] if c.isalnum() or c in (' ', '-', '_')]).strip()
-                new_path = file_path.parent / f"{clean_t}{file_path.suffix}"
-                if new_path != file_path and not new_path.exists():
-                    os.rename(file_path, new_path)
-                    file_path = new_path
-                
-                print(f"  [SUCCESS] Officially Synced: {meta['title']}")
+
+                if not art_path.exists() and meta.get("art_url"):
+                    urllib.request.urlretrieve(meta["art_url"], art_path)
+
+                clean_t = "".join(
+                    c for c in meta["title"] if c.isalnum() or c in (" ", "-", "_")
+                ).strip()
+                if clean_t:
+                    new_path = file_path.parent / f"{clean_t}{file_path.suffix}"
+                    if new_path != file_path and not new_path.exists():
+                        os.rename(file_path, new_path)
+                        file_path = new_path
+
+                print(f"  [OK] {meta['title']}")
                 stats["synced"] += 1
-            except: pass
+            except OSError as exc:
+                print(f"  [warn] {exc}")
         else:
-            print(f"  [SKIP] No high-confidence match found.")
+            print("  [skip] no confident match")
 
         time.sleep(0.3)
+
+    print("\n--- v5 polish complete ---")
+    print(f"  synced  : {stats['synced']}")
+    print(f"  skipped : {stats['skipped']}")
+
 
 if __name__ == "__main__":
     polish_v5()
