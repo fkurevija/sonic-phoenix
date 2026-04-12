@@ -11,8 +11,7 @@ Run if : You want a single-threaded, easy-to-debug version of the
 
 Improvements over 04G
 ---------------------
-- ``denoise()`` regex catches more cdrip/torrent-site domains
-  (jaynyctorrents, mp3zica, mr-jatt, wapking, freshmaza, etc.)
+- ``denoise()`` regex catches more junk tag patterns and noise domains
 - ``clean_alpha()`` strips everything except a-z0-9 so substring
   matches survive collaboration suffixes
   ("Eminem" vs "Eminem, RBX & Sticky Fingaz")

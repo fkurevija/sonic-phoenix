@@ -21,9 +21,9 @@ The output is written to ``DATA_DIR / metadata_catalog.json``.
 Why it was replaced
 -------------------
 Real-world collections routinely contain junk tags like ``Artist: 01`` or
-``Title: SongsLover.pk`` that pass this script's "content-first" check but
-are still garbage. Rather than write a brittle heuristic denoiser, we
-decided to ignore local tags entirely and rebuild every tag from the
+meaningless album/title fields that pass this script's "content-first" check
+but are still garbage. Rather than write a brittle heuristic denoiser, we
+decided to cross-validate local tags and rebuild from the
 Shazam acoustic fingerprint. See ``decisions_and_issues.md`` → Phase 2
 Update for the pivot.
 

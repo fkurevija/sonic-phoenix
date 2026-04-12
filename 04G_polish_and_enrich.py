@@ -50,7 +50,7 @@ ITUNES_URL = "https://itunes.apple.com/search"
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
 
 # Patterns we want to scrub out of artist/title strings before querying
-# the iTunes API. They are common in pirated/scene-tagged MP3s.
+# the iTunes API. These are common junk fragments found in tag fields.
 JUNK_PATTERNS = [
     r"www\..*?\.(pk|in|com|cc|net|org)",
     r"songslover", r"pagalworld", r"djmaza", r"mp3mad", r"hungamatime",

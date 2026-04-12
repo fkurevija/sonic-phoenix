@@ -8,7 +8,7 @@
 ## Phase 2 Update
 - **Issue:** Python 3.13 cannot install `shazamio-core` because it lacks pre-compiled wheels for this brand new python version, prompting a local Rust build that fails.
 - **Decision:** User chose Option B to use an older Python version (e.g. Python 3.12) to create the environment rather than using AcoustID.
-- **Pivotal Decision:** Junk ID3 metadata in the collection (e.g. "01", "SongsLover.pk") rendered the initial metadata extraction unreliable. The new strategy is to force **every single file (~7,000)** through `shazamio` acoustic fingerprinting to establish a clean source of truth, ignoring local tags entirely.
+- **Pivotal Decision:** Junk ID3 metadata in the collection (e.g. "01", meaningless album names) rendered the initial metadata extraction unreliable. The new strategy is to force **every single file (~7,000)** through `shazamio` acoustic fingerprinting to cross-validate tags against an independent source of truth.
 - **Strategy:** Use `shazam_all_files.py` with 20-way concurrency to identify the entire library and save to `shazam_final_results.json`.
 - **Target Sorting Logic:** `<SORTED_ROOT>/<Language>/<Artist>/<Album>/<Artist> - <Title>.<ext>`
 
@@ -17,8 +17,8 @@
 - **Issue:** Post-Shazam, the library still contained fragmented artist folders (e.g. `Akon feat. Eminem`, `Akon ft Snoop Dogg`, `AKON`) that represented the same primary artist but lived in separate directories.
 - **Decision:** Introduce a fuzzy-matching consolidation pass (`03A_consolidate_by_artist.py`) using `difflib.SequenceMatcher` with a ≥70% similarity threshold to merge feature-artist folders into the primary artist.
 - **Decision:** Maintain a hardcoded master artist standardization map inside the consolidation script to normalize canonical variations (e.g. `A.R. Rahman` vs `AR RAHMAN`, `Vishal–Shekhar` with en-dash).
-- **Issue:** A significant subset of files had site-branded residue in their folder paths (`Pagalworld`, `Songs.PK`, `Mr-Jatt`, `SongsLover.pk`) that the initial sort missed.
-- **Decision:** Add a site-branded residue purge step that rescues orphaned MP3s out of branded folders and re-routes them through the canonical hierarchy.
+- **Issue:** A significant subset of files had junk residue in their folder paths (meaningless folder names, legacy artifacts) that the initial sort missed.
+- **Decision:** Add a residue purge step that rescues orphaned MP3s out of junk folders and re-routes them through the canonical hierarchy.
 - **Decision:** Run `03D_titanium_resort.py` as the final structural enforcer, guaranteeing absolute compliance with `/Sorted/<Language>/<Artist>/<Album>/` — any file not matching the structure is re-sorted.
 - **Decision:** Resolve byte-level hash mismatches for near-duplicate files via `03F_reorganize_binary.py` rather than treating them as unique tracks.
 
@@ -28,7 +28,7 @@
 - **Issue:** iTunes API returned sporadic 403/rate-limit responses when queried from a single country code.
 - **Decision:** Rotate queries across `US` and `GB` country codes to bypass per-region rate limits.
 - **Decision:** Fetch synchronized lyrics from the LrcLib API (free, no auth) rather than paid lyrics providers.
-- **Issue:** A large portion of tags contained junk patterns — website URLs (`.com`, `.pk`, `.in`), torrent-site branding (`jaynyctorrents`, `mp3zica`, `wapking`, `freshmaza`), quality markers (`128kbps`, `320kbps`, `VBR`, `HQ`, `CDRip`), and description artifacts (`official video`, `full song`, `dj remix`).
+- **Issue:** A large portion of tags contained junk patterns — quality markers (`128kbps`, `320kbps`, `VBR`, `HQ`, `CDRip`), description artifacts (`official video`, `full song`, `dj remix`), and miscellaneous noise accumulated over years of file transfers.
 - **Decision:** Apply a regex denoise pass (14+ patterns) inside `04I_polish_and_enrich_v6.py` to strip junk before writing canonical tags.
 - **Issue:** Some files had the Artist and Title fields swapped (inverted tags) due to upstream ripping tools.
 - **Decision:** Detect and auto-correct inverted tags using fuzzy comparison against the Shazam ground truth.

@@ -6,9 +6,22 @@ metadata:
     requires:
       env:
         - MUSIC_ROOT
+      optionalEnv:
+        - SPOTIFY_CLIENT_ID
+        - SPOTIFY_CLIENT_SECRET
+        - SPOTIFY_REDIRECT_URI
+        - SHAZAM_CONCURRENCY
+        - ITUNES_COUNTRIES
+        - SORTED_ROOT
+        - DATA_DIR
+        - FFMPEG_BIN
       bins:
         - python3.12
+        - git
+      optionalBins:
+        - ffmpeg
     primaryEnv: MUSIC_ROOT
+    source: https://github.com/drajb/sonic-phoenix
 ---
 
 # Sonic Phoenix
@@ -43,7 +56,7 @@ The pipeline never deletes audio files. Suspected duplicates are moved to a stag
 ```bash
 # Clone into your music folder (recommended) or anywhere else
 cd /path/to/your/music
-git clone https://github.com/<owner>/sonic-phoenix.git
+git clone https://github.com/drajb/sonic-phoenix.git
 cd sonic-phoenix
 
 # Create virtual environment with Python 3.12
@@ -141,7 +154,7 @@ Each script is resumable — if interrupted, re-run it and it picks up where it 
 | `01D_shazam_all_files.py` | CANONICAL | Force every audio file through Shazam regardless of existing tags. Use this when tags are unreliable. 20-way concurrent by default. |
 | `01E_test_matching.py` | UTILITY | Spot-check a handful of files against Shazam to verify the pipeline is working. |
 
-**When to use 01B vs 01D:** If your collection has clean tags on most files, use 01A then 01B (faster — only fingerprints untagged files). If tags are junk (piracy site branding, generic names like "Track 01"), use 01D to fingerprint everything.
+**When to use 01B vs 01D:** If your collection has clean tags on most files, use 01A then 01B (faster — only fingerprints untagged files). If tags are unreliable (generic names like "Track 01", meaningless album fields, garbled metadata), use 01D to fingerprint everything and cross-validate against the acoustic results.
 
 **Shazam rate limiting:** If you see HTTP 429 errors, lower `SHAZAM_CONCURRENCY` in your `.env` (try 5-10).
 
@@ -166,7 +179,7 @@ Each script is resumable — if interrupted, re-run it and it picks up where it 
 
 | Script | Status | Purpose |
 |--------|--------|---------|
-| `04I_polish_and_enrich_v6.py` | CANONICAL | The single enrichment entry point. Cleans junk from tags (website URLs, quality markers, torrent branding), enriches via iTunes Search API (artist, title, album, release date, artwork), fetches synchronized lyrics from LrcLib, embeds cover art into ID3 tags. |
+| `04I_polish_and_enrich_v6.py` | CANONICAL | The single enrichment entry point. Cleans junk from tags (quality markers, description artifacts, miscellaneous noise), enriches via iTunes Search API (artist, title, album, release date, artwork), fetches synchronized lyrics from LrcLib, embeds cover art into ID3 tags. |
 
 **iTunes rate limiting:** The script rotates queries across country codes (default: US, GB). Add more via `ITUNES_COUNTRIES=US,GB,AU,CA` in `.env`.
 

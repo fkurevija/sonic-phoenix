@@ -9,8 +9,8 @@ Purpose  : Walk every audio file under ``MUSIC_ROOT`` and ask Shazam to
 
 Why this exists
 ---------------
-Real music collections are full of lies. Tag frames say things like
-``Artist: 01`` and ``Album: SongsLover.pk``, or they're simply empty. Instead
+Real music collections are full of unreliable metadata. Tag frames say things
+like ``Artist: 01`` and ``Album: Unknown``, or they're simply empty. Instead
 of trusting local metadata, this script feeds the raw audio of every file to
 Shazam's acoustic recogniser and records whatever Shazam thinks the track
 actually is. The resulting JSON is the single source of truth for Phase 3

@@ -16,7 +16,7 @@ Pipeline (per track)
    the fallback path runs.
 2. **Denoise.** ``denoise()`` strips:
      * Leading track numbers like ``01.`` / ``1-04 - ``
-     * Pirate-site / scene tags (pagalworld, mr-jatt, songslover, …)
+     * Junk tag fragments and noise patterns
      * Domain suffixes (``www.foo.com``, ``foo.in``, ``foo.cc``)
      * Bracketed annotations
      * Quality markers (``128kbps``, ``320kbps``, ``vbr``, ``hq``)
