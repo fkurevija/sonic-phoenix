@@ -129,8 +129,6 @@ SEQUENCE = [
     ("finalize_catalog.py",    "05I_", "Phase 5: Cleaning",
      "CANONICAL — locks the master catalog to its final form."),
 
-    ("yt_music_setup.py",      "06A_", "Phase 6: Web APIs",
-     "Early YouTube Music auth experiment (historical)."),
     ("spotify_setup.py",       "06B_", "Phase 6: Web APIs",
      "CANONICAL — Spotipy OAuth bootstrap."),
     ("spotify_backup.py",      "06C_", "Phase 6: Web APIs",

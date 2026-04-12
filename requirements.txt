@@ -34,8 +34,3 @@ spotipy>=2.24          # Spotify Web API client with OAuth helper
 python-dotenv>=1.0     # Lets config.py read a local .env file.
                        # Without this, env vars must be set in the shell
                        # before running the scripts.
-
-# ---- Optional: YouTube Music experiment (Phase 6A only) ----
-# ytmusicapi>=1.8       # Uncomment if you plan to run the legacy YT Music
-                       # backend instead of Spotify. Not used by the canonical
-                       # pipeline.

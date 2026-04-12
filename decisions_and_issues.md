@@ -48,10 +48,18 @@
 - **Decision:** `05I_finalize_catalog.py` merges ID3 tags, Shazam results, and NLP language classification into a single `final_catalog.json`, then locks it to read-only state. This is the canonical library snapshot — downstream phases MUST read from it, not from live file scans.
 
 ## Phase 6 Update
-- **Issue:** Early attempts to use YouTube Music as the streaming backend (`06A_yt_music_setup.py`) hit auth friction and inconsistent track matching.
-- **Decision:** Abandon YouTube Music in favor of Spotify — `06B_spotify_setup.py` uses Spotipy OAuth with a local server callback and scopes `user-top-read` and `playlist-modify-private`.
+
+- **Decision:** Use Spotify as the streaming backend. `06B_spotify_setup.py` uses Spotipy OAuth with a local server callback and scopes `user-top-read` and `playlist-modify-private`. (An early YouTube Music experiment was attempted and abandoned due to auth friction and inconsistent track matching; the script has been removed from the repo.)
 - **Decision:** Always snapshot existing Spotify playlists (`06C_spotify_backup.py`) before any mutation — protects against accidental destruction of user-curated playlists.
 - **Issue:** The Spotify Top-Tracks endpoint returned 403 responses for this account.
 - **Decision:** Fall back to the Spotify Search API in `06E_spotify_discovery_sync.py` — query each local track against Search and intersect with listening history rather than pulling from Top-Tracks directly.
 - **Decision:** Auto-generate genre-based "Essentials" playlists (e.g. `Hip Hop Essentials`, `Bollywood Essentials`) using a hardcoded genre mapping table, seeded by the intersection of the local library and Spotify listening history.
 - **Decision:** Persist resumable sync state in `spotify_sync_state.json` and `discovery_sync_state.json` so interrupted runs can pick up where they left off without re-querying the full library.
+
+## ClawHub Skill Update
+
+- **Decision:** Package the pipeline's operational knowledge as a reusable AI agent skill under `ultimate-music-manager/` and publish to [ClawHub](https://clawhub.ai/) (slug: `ultimate-music-manager`).
+- **Decision:** Include helper shell scripts (`preflight.sh`, `run-pipeline.sh`, `status.sh`) inside the skill bundle so they are usable both via ClawHub install and directly from the repo.
+- **Decision:** Add a `PreToolUse` safety-guard hook that intercepts destructive utility scripts (`05D`, `05F`, `total_scrub`, `absolute_zero_sort`) and injects a confirmation warning into the agent context. Zero overhead on non-destructive commands.
+- **Decision:** Ship reference docs (`data-files.md`, `language-hints-guide.md`) inside the skill bundle to keep `SKILL.md` focused on orchestration while providing deep-dive material the agent can consult on demand.
+- **Decision:** The `06A_yt_music_setup.py` script (YouTube Music experiment) was removed from the repo — it was non-functional and not part of the canonical pipeline.

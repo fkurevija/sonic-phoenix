@@ -243,12 +243,10 @@ SKIP_DIRNAMES: set[str] = {
     ".venv12",
     ".git",
     ".gemini",
+    ".agents",
     "__pycache__",
     "ffmpeg",
     "Duplicates_Staging",
-    # Legacy names kept for backwards compatibility with older state files
-    "sonic-phoenix",
-    ".agents",
 }
 
 
