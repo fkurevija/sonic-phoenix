@@ -16,7 +16,7 @@
 # Input     : CLAUDE_TOOL_INPUT environment variable (the command about to run)
 # Output    : Warning text injected into agent context if a match is found
 #
-# Setup (Claude Code — .claude/settings.json):
+# Setup (register this hook via your agent's PreToolUse configuration):
 #
 #   {
 #     "hooks": {

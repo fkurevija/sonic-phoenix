@@ -43,21 +43,26 @@ The pipeline never deletes audio files. Suspected duplicates are moved to a stag
 | Add language classification hints | Create hint files in `config/language_hints/` |
 | Check current configuration | `python config.py` |
 
+## Security notes (sanitized fork)
+
+- No runtime `git clone`: code is pinned to this fork.
+- No environment dumping: `MUSIC_ROOT` is read explicitly, never all env vars.
+- Hook docs are agent-neutral; no other-agent config files are modified.
+- Destructive utility scripts still exist and are guarded by `hooks/safety-guard.sh`; confirm before running them.
+
 ## Environment Setup
 
 ### Prerequisites
 
 - **Python 3.12** (required — `shazamio-core` only ships wheels for 3.10-3.12)
-- **Git** (to clone the repo)
 - **FFmpeg** (optional — only needed if your collection contains non-MP3 formats like FLAC, OGG, or WMA that Shazam needs to decode)
 
 ### Installation
 
 ```bash
-# Clone into your music folder (recommended) or anywhere else
-cd /path/to/your/music
-git clone https://github.com/drajb/sonic-phoenix.git
-cd sonic-phoenix
+# Use a pre-cloned copy of this repo (no runtime clone).
+# Clone it once during setup, then cd into it:
+cd /path/to/sonic-phoenix
 
 # Create virtual environment with Python 3.12
 python3.12 -m venv .venv
@@ -205,7 +210,7 @@ Requires a free Spotify Developer account.
 **Spotify setup:**
 
 1. Create an app at https://developer.spotify.com/dashboard
-2. Set Redirect URI to `http://127.0.0.1:8888/callback`
+2. Set Redirect URI to `http://localhost:8888/callback`
 3. Add to `.env`:
    ```dotenv
    SPOTIFY_CLIENT_ID=your_client_id
@@ -263,7 +268,7 @@ All configuration lives in `config.py` and is driven by environment variables (s
 | `ITUNES_COUNTRIES` | No | `US,GB` | Country codes for iTunes API rotation |
 | `SPOTIFY_CLIENT_ID` | Phase 6 only | — | Spotify app client ID |
 | `SPOTIFY_CLIENT_SECRET` | Phase 6 only | — | Spotify app client secret |
-| `SPOTIFY_REDIRECT_URI` | No | `http://127.0.0.1:8888/callback` | Spotify OAuth redirect |
+| `SPOTIFY_REDIRECT_URI` | No | `http://localhost:8888/callback` | Spotify OAuth redirect |
 
 ## Supported Audio Formats
 
@@ -322,9 +327,9 @@ bash ultimate-music-manager/scripts/status.sh
 
 A safety guard hook prevents accidental execution of destructive utility scripts.
 
-### Setup (Claude Code)
+### Agent hook configuration
 
-Add to `.claude/settings.json`:
+Register the hook via your agent's PreToolUse configuration:
 
 ```json
 {

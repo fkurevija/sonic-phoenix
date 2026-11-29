@@ -27,7 +27,7 @@ NC='\033[0m'
 # Locate repo root and resolve paths via config.py
 # ---------------------------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
 
 if [ ! -f "$REPO_ROOT/config.py" ]; then
     echo "[error] Cannot find config.py at $REPO_ROOT"

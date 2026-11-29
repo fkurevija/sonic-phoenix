@@ -1,3 +1,9 @@
+# Sanitized fork
+
+This is `fkurevija/sonic-phoenix`, a hardened fork of `drajb/sonic-phoenix`. See [SECURITY.md](SECURITY.md) for scanner findings and changes. No runtime cloning, no environment dumping, agent-neutral hooks. Destructive scripts remain - confirm before running.
+
+---
+
 # Sonic Phoenix
 
 A reproducible, resumable, language-agnostic pipeline for turning a chaotic folder of audio files into a clean `Language/Artist/Album/Artist - Title.ext` library with correct ID3 tags, embedded cover art, and synchronised lyrics — then optionally pushing the result into Spotify playlists and exposing it to AI agents for on-demand playlist curation.

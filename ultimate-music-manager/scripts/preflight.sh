@@ -39,7 +39,7 @@ info()  { printf "       %s\n" "$1"; }
 # ---------------------------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # scripts/ sits inside the skill folder which sits inside the repo
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
 
 if [ ! -f "$REPO_ROOT/config.py" ]; then
     fail "Cannot find config.py. Expected repo root at: $REPO_ROOT"
@@ -123,7 +123,7 @@ if [ -f "$ENV_FILE" ]; then
 fi
 MUSIC_ROOT="${MUSIC_ROOT:-${MUSIC_ROOT_ENV:-}}"
 # Also check the process environment
-MUSIC_ROOT="${MUSIC_ROOT:-$( printenv MUSIC_ROOT 2>/dev/null || echo "" )}"
+MUSIC_ROOT="${MUSIC_ROOT:-${MUSIC_ROOT_ENV:-}}"
 
 if [ -z "$MUSIC_ROOT" ]; then
     fail "MUSIC_ROOT is not set. Set it in .env or your shell environment."

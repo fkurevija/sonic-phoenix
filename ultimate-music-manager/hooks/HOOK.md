@@ -26,9 +26,9 @@ Prevents accidental execution of destructive utility scripts in the Sonic Phoeni
 
 ## Configuration
 
-### Claude Code
+### Agent hook configuration
 
-Add to `.claude/settings.json`:
+Register the hook using your agent's PreToolUse configuration:
 
 ```json
 {
