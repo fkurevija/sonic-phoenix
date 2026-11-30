@@ -54,7 +54,7 @@ jobs:
           done) &
           MONITOR_PID=$!
           set +e
-          pytest tests/test_hardening.py -v -k "Shazam or Consolidation" --max-workers=2
+          pytest tests/test_hardening.py -v -k "Shazam or Consolidation"
           SYNTAX_EXIT=$?
           set -e
           kill $MONITOR_PID 2>/dev/null || true
