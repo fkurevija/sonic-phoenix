@@ -20,6 +20,10 @@ The runner keeps a saved stage ledger in `<DATA_DIR>/pipeline_state.json`. If a 
 
 Set `ACOUSTID_API_KEY` in `.env` to enable an AcoustID + MusicBrainz fallback when Shazam returns no match. The `fpcalc` binary from chromaprint is required; without it, Shazam failures are left unchanged. Identification is already highly accurate on clean samples, so this is mainly for difficult or heavily degraded tracks.
 
+## Roadmap
+
+The planned next architecture is apply-in-place enrichment driven by Lidarr metadata, with AcoustID as a fallback and no `Sorted` tree or publish-back copy. See [`ROADMAP.md`](./ROADMAP.md), including the possible thin Blissful job-server trigger.
+
 ## One-step setup (Linux/macOS)
 
 From the repo root, run:

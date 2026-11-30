@@ -33,6 +33,8 @@ The pipeline never deletes audio files. Suspected duplicates are moved to a stag
 
 ## Quick Reference
 
+**Roadmap:** apply-in-place enrichment (Lidarr metadata primary, AcoustID fallback) and a possible thin Blissful job trigger are documented in [`ROADMAP.md`](../ROADMAP.md). Neither is implemented yet.
+
 **Resume and progress:** `bash ultimate-music-manager/scripts/run-pipeline.sh --resume` skips stages already marked completed; `--status` shows the saved stage ledger; `--reset` clears it. `status.sh` also prints the ledger. Stage state lives in `<DATA_DIR>/pipeline_state.json`.
 
 **One-step setup:** from the repo root run `bash setup.sh`. It installs Python 3.12 via uv, creates `.venv`, installs dependencies, reads `.env` and creates the data directories. Activate with `source .venv/bin/activate` before running the pipeline.
