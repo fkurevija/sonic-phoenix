@@ -109,6 +109,9 @@ class Finding01Shazam(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 asyncio.run(shazam01d.identify_file(
                     FakeRecognizer(), asyncio.Semaphore(2), Path("song.mp3"), results))
+        print(f"DEBUG: mock_recognize.await_count={mock_recognize.await_count}", file=sys.stderr)
+        print(f"DEBUG: results={results}", file=sys.stderr)
+        print(f"DEBUG: results keys={list(results.keys())}", file=sys.stderr)
         self.assertEqual(mock_recognize.await_count, 1)
         self.assertTrue(results["song.mp3"]["success"])
 
