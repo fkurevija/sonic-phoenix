@@ -77,7 +77,7 @@ done
 # Locate repo root
 # ---------------------------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
+REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 
 if [ ! -f "$REPO_ROOT/config.py" ]; then
     printf "${RED}[error]${NC} Cannot find config.py at $REPO_ROOT\n"
