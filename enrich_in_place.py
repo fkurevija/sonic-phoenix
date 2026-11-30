@@ -381,7 +381,10 @@ def main() -> None:
     parser.add_argument("--album-id", type=int, action="append", default=[])
     parser.add_argument("--artist-id", type=int, action="append", default=[])
     parser.add_argument("--limit", type=int, default=0, help="Process at most N files")
-    parser.add_argument("--skip-lyrics", action="store_true")
+    parser.add_argument("--lyrics", action="store_true",
+                        help="Fetch and write LrcLib lyric sidecars (opt-in)")
+    parser.add_argument("--skip-lyrics", action="store_true",
+                        help="Deprecated no-op: lyrics are skipped unless --lyrics is passed")
     parser.add_argument("--skip-art", action="store_true")
     parser.add_argument("--force", action="store_true", help="Reprocess files already completed")
     parser.add_argument("--force-art", action="store_true", help="Re-embed art even if already present")
@@ -389,6 +392,7 @@ def main() -> None:
     parser.add_argument("--fixture", help="JSON fixture for offline testing")
     args = parser.parse_args()
     apply = args.apply and not args.dry
+    do_lyrics = args.lyrics and not args.skip_lyrics
 
     config.require_music_root()
     config.ensure_dirs()
@@ -458,6 +462,7 @@ def main() -> None:
         "art_embedded": 0,
         "art_skipped": 0,
         "lyrics_written": 0,
+        "lyrics_enabled": do_lyrics,
         "acoustid_recovered": 0,
         "resumed": 0,
         "verified": 0,
@@ -520,7 +525,7 @@ def main() -> None:
                         if cover:
                             embed_art(path, cover)
                             report["art_embedded"] += 1
-                if not args.skip_lyrics:
+                if do_lyrics:
                     lyr_path = path.with_suffix(".txt")
                     if not lyr_path.exists():
                         lyrics = fetch_lyrics(desired["artist"], desired["title"])

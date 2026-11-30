@@ -33,7 +33,7 @@ bash ultimate-music-manager/scripts/run-pipeline.sh --in-place-dry   # preview
 bash ultimate-music-manager/scripts/run-pipeline.sh --in-place       # apply
 ```
 
-Scope with `--album-id` / `--artist-id` directly on `enrich_in_place.py`, or use `--limit` for a small trial. The legacy Sorted/Shazam pipeline remains available for genuinely unknown or unmanaged files.
+Scope with `--album-id` / `--artist-id` directly on `enrich_in_place.py`, or use `--limit` for a small trial. Lyrics are skipped by default; pass `--lyrics` to the runner or directly to `enrich_in_place.py` to fetch/write LrcLib sidecars. The legacy Sorted/Shazam pipeline remains available for genuinely unknown or unmanaged files.
 
 ## Roadmap
 

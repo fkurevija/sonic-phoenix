@@ -50,6 +50,7 @@ INCLUDE_SPOTIFY=false
 DRY_RUN=false
 IN_PLACE=true
 IN_PLACE_DRY=false
+LYRICS=false
 FLATTEN_LANGUAGE=false
 SKIP_PUBLISH=false
 RESUME=false
@@ -63,6 +64,7 @@ for arg in "$@"; do
         --dry-run)     DRY_RUN=true ;;
         --in-place)    IN_PLACE=true ;;
         --in-place-dry) IN_PLACE=true; IN_PLACE_DRY=true ;;
+        --lyrics|--in-place-lyrics) LYRICS=true ;;
         --legacy-sorted|--shazam-sort) IN_PLACE=false ;;
         --flatten-language) FLATTEN_LANGUAGE=true ;;
         --skip-publish) SKIP_PUBLISH=true ;;
@@ -70,13 +72,14 @@ for arg in "$@"; do
         --status)      SHOW_STATUS=true ;;
         --reset)       RESET_STATE=true ;;
         -h|--help)
-            echo "Usage: run-pipeline.sh [--in-place-dry | --legacy-sorted] [--skip-shazam] [--spotify] [--dry-run] [--flatten-language] [--skip-publish] [--resume] [--status] [--reset]"
+            echo "Usage: run-pipeline.sh [--in-place-dry | --legacy-sorted] [--lyrics] [--skip-shazam] [--spotify] [--dry-run] [--flatten-language] [--skip-publish] [--resume] [--status] [--reset]"
             echo ""
             echo "  --skip-shazam   Skip Phase 1 acoustic fingerprinting (use existing results)"
             echo "  --spotify       Include Phase 6 Spotify sync after the main pipeline"
             echo "  (default)       Enrich files in place from Lidarr metadata (no Sorted tree/copies)"
             echo "  --legacy-sorted Use the old Shazam/Sorted pipeline (also: --shazam-sort)"
             echo "  --in-place-dry  Preview in-place changes without writing"
+            echo "  --lyrics        Also fetch/write LrcLib lyric sidecars (off by default)"
             echo "  --dry-run       Print the execution plan without running anything"
             exit 0
             ;;
@@ -144,10 +147,17 @@ STEPS=()
 if [ "$IN_PLACE" = true ]; then
     # Recommended path for a Lidarr-managed library: no Sorted tree, no copies.
     STEPS+=("Phase 7|01A_extract_metadata.py|Snapshot existing tags")
+    IN_PLACE_ARGS="--apply"
     if [ "$IN_PLACE_DRY" = true ]; then
-        STEPS+=("Phase 7|enrich_in_place.py|Preview in-place enrichment from Lidarr|--dry")
+        IN_PLACE_ARGS="--dry"
+    fi
+    if [ "$LYRICS" = true ]; then
+        IN_PLACE_ARGS="$IN_PLACE_ARGS --lyrics"
+    fi
+    if [ "$IN_PLACE_DRY" = true ]; then
+        STEPS+=("Phase 7|enrich_in_place.py|Preview in-place enrichment from Lidarr|$IN_PLACE_ARGS")
     else
-        STEPS+=("Phase 7|enrich_in_place.py|Enrich files in place from Lidarr metadata|--apply")
+        STEPS+=("Phase 7|enrich_in_place.py|Enrich files in place from Lidarr metadata|$IN_PLACE_ARGS")
     fi
 else
 # Phase 1 — Extraction & Identification
