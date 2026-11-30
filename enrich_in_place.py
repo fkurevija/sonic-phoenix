@@ -236,12 +236,23 @@ def read_tags(path: Path) -> dict[str, str]:
     try:
         audio = MutagenFile(str(path), easy=True)
         raw = audio.tags if audio is not None else None
-        for key in ("artist", "title", "album", "date", "tracknumber"):
-            value = raw.get(key) if raw else None
+        if raw is None:
+            return out
+        asf_key_map = {
+            "Author": "artist",
+            "Title": "title",
+            "WM/AlbumTitle": "album",
+            "WM/AlbumArtist": "album",
+            "WM/OriginalReleaseYear": "date",
+            "WM/TrackNumber": "tracknumber",
+        }
+        for key, value in raw.items():
             if isinstance(value, list):
                 value = value[0] if value else None
-            if value:
-                out[key] = str(value)
+            if value is None:
+                continue
+            canonical = asf_key_map.get(key, key)
+            out[canonical] = str(value)
     except Exception:  # noqa: BLE001
         pass
     return out
@@ -301,6 +312,18 @@ def write_text_tags(path: Path, meta: dict) -> None:
             audio["tracknumber"] = [track]
         audio.save()
 
+
+    elif suffix == ".wma":
+        audio = mutagen.asf.ASF(str(path))
+        audio["Author"] = artist
+        audio["Title"] = title
+        audio["WM/AlbumTitle"] = album
+        audio["WM/AlbumArtist"] = artist
+        if year:
+            audio["WM/OriginalReleaseYear"] = year
+        if track:
+            audio["WM/TrackNumber"] = track
+        audio.save()
 
 def has_embedded_art(path: Path) -> bool:
     """Return True when the file already has embedded cover art."""
@@ -554,6 +577,13 @@ def main() -> None:
                     desired[key] = value
 
         tag_diff = {k: v for k, v in desired.items() if v and current.get(k) != v}
+        # Non-numeric track numbers (e.g. "A1", "B2") cannot be written as an
+        # integer MP4 trkn value. If an already non-numeric track label exists
+        # in the file, leave this field untouched instead of failing.
+        if tag_diff.get("tracknumber") and not str(tag_diff["tracknumber"]).strip().isdigit():
+            if str(path).lower().endswith((".m4a", ".mp3")) and current.get("tracknumber") is not None:
+                if not str(current["tracknumber"]).strip().isdigit():
+                    del tag_diff["tracknumber"]
         needs_art = (
             not args.skip_art
             and bool(meta.get("cover_url"))
