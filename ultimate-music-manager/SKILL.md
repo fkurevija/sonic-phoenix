@@ -32,6 +32,9 @@ The pipeline never deletes audio files. Suspected duplicates are moved to a stag
 
 ## Quick Reference
 
+**One-step setup:** from the repo root run `bash setup.sh`. It installs Python 3.12 via uv, creates `.venv`, installs dependencies, reads `.env` and creates the data directories. Activate with `source .venv/bin/activate` before running the pipeline.
+
+
 | Situation | Action |
 |-----------|--------|
 | First-time setup | [Environment Setup](#environment-setup) |

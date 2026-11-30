@@ -83,8 +83,16 @@ try:  # pragma: no cover - best-effort, not critical to correctness
     if _ENV_FILE.exists():
         load_dotenv(_ENV_FILE)
 except ImportError:
-    # python-dotenv not installed — fall back to OS environment only.
-    pass
+    # python-dotenv not installed — parse the simple KEY=VALUE .env format
+    # locally so the skill still works on a clean machine.
+    if _ENV_FILE.exists():
+        for _line in _ENV_FILE.read_text(encoding="utf-8").splitlines():
+            _line = _line.strip()
+            if not _line or _line.startswith("#") or "=" not in _line:
+                continue
+            _key, _value = _line.split("=", 1)
+            _key, _value = _key.strip(), _value.strip().strip('"').strip("'")
+            os.environ.setdefault(_key, _value)
 
 
 # ---------------------------------------------------------------------------

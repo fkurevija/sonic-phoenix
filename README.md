@@ -12,6 +12,16 @@ The pipeline is broken into seven phases numbered `01`–`06` plus a Phase 7 AI 
 
 ---
 
+## One-step setup (Linux/macOS)
+
+From the repo root, run:
+
+```bash
+bash setup.sh
+```
+
+It installs a managed Python 3.12 via [uv](https://docs.astral.sh/uv/), creates `.venv`, installs `requirements.txt`, validates `.env` and creates the data directories. Activate with `source .venv/bin/activate`, then run `bash ultimate-music-manager/scripts/preflight.sh`.
+
 ## Table of contents
 
 1. [How it works at a glance](#how-it-works-at-a-glance)
