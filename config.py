@@ -172,6 +172,7 @@ SHAZAM_HASH_RESULTS = DATA_DIR / "shazam_hash_results.json"
 
 # Phase 2 — SHA-256 deduplication catalog
 HASH_CATALOG = DATA_DIR / "catalog.json"
+HASH_TIMESTAMPS = DATA_DIR / "hash_timestamps.json"
 
 # Phase 4 — Enrichment caches and reports
 ENRICHMENT_REPORT = DATA_DIR / "enrichment_report.json"
@@ -197,6 +198,8 @@ SHAZAM_CONCURRENCY: int = _env_int("SHAZAM_CONCURRENCY", 20)
 # Retry policy for flaky network calls (Shazam, iTunes, LrcLib).
 NETWORK_RETRY_ATTEMPTS: int = _env_int("NETWORK_RETRY_ATTEMPTS", 3)
 NETWORK_TIMEOUT_SECONDS: int = _env_int("NETWORK_TIMEOUT_SECONDS", 60)
+SHAZAM_RETRY_COOLDOWN_SECONDS: int = _env_int("SHAZAM_RETRY_COOLDOWN_SECONDS", 3600)
+NETWORK_CACHE_DIR: Path = _env_path("NETWORK_CACHE_DIR", DATA_DIR / "network_cache")
 
 # iTunes Search API country codes we rotate through to dodge regional rate
 # limits. If the first country returns a 403 we retry with the next one.
@@ -219,15 +222,11 @@ SPOTIFY_REDIRECT_URI: str = os.environ.get(
 )
 SPOTIFY_SCOPES: str = (
     "user-library-read "
-    "user-library-modify "
     "playlist-read-private "
-    "playlist-read-collaborative "
     "playlist-modify-public "
     "playlist-modify-private "
     "user-top-read "
-    "user-follow-read "
-    "user-read-private "
-    "user-read-email"
+    "user-follow-read"
 )
 
 

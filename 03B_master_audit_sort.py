@@ -40,6 +40,8 @@ hints folder as a starting point.
 
 from __future__ import annotations
 
+import logging
+
 import json
 import os
 import shutil
@@ -141,8 +143,8 @@ def master_audit_sort() -> None:
         try:
             if not os.listdir(root):
                 os.rmdir(root)
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
     print(f"\nClassified artists : {stats['classified']}")
     print(f"Files moved        : {stats['moved_files']}")

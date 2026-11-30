@@ -45,11 +45,14 @@ Safety
 
 from __future__ import annotations
 
+import logging
+
 import os
 import shutil
 import stat
 
 import config
+import pipeline_utils
 
 # The folders we refuse to touch. Union of SKIP_DIRNAMES (which the rest
 # of the pipeline already walks around) plus the finalised library and
@@ -64,12 +67,13 @@ def remove_readonly(func, path, _excinfo) -> None:
     """shutil.rmtree onexc handler: clear +R then retry the operation."""
     try:
         os.chmod(path, stat.S_IWRITE)
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
     func(path)
 
 
 def total_scrub() -> None:
+    pipeline_utils.require_confirm("total_scrub.py")
     print("--- Total Scrub: top-level MUSIC_ROOT cleanup ---")
     config.require_music_root()
 
@@ -91,8 +95,8 @@ def total_scrub() -> None:
             else:
                 try:
                     os.chmod(item, stat.S_IWRITE)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
                 item.unlink()
                 stats["deleted_files"] += 1
         except OSError as exc:

@@ -23,6 +23,8 @@ heuristic cannot accidentally collapse a whole language bucket.
 
 from __future__ import annotations
 
+import logging
+
 import os
 import shutil
 from pathlib import Path
@@ -67,8 +69,8 @@ def cleanup() -> None:
             try:
                 shutil.rmtree(root)
                 folders_removed += 1
-            except OSError:
-                pass
+            except OSError as exc:
+                logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
     print(f"\nTotal tracks: {track_count}")
     print(f"Folders pruned: {folders_removed}")

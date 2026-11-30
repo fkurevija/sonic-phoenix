@@ -42,10 +42,13 @@ THIS IS AN IRREVERSIBLE OPERATION. There is no dry-run flag. Move the
 
 from __future__ import annotations
 
+import logging
+
 import os
 from pathlib import Path
 
 import config
+import pipeline_utils
 
 GARBAGE_EXTS = {
     ".db", ".ini", ".nfo", ".m3u", ".txt", ".html", ".pdf",
@@ -60,6 +63,7 @@ FRAGMENT_EXTS = {".dat", ".piece_part", ".!ut"}
 
 
 def nuclear_scrub() -> None:
+    pipeline_utils.require_confirm("05F_final_scrub.py")
     print("--- Phase 5F: Nuclear scrub ---")
     config.require_music_root()
 
@@ -108,8 +112,8 @@ def nuclear_scrub() -> None:
                 os.rmdir(root)
                 stats["deleted_folders"] += 1
                 print(f"[CLEAN] {current_dir.relative_to(config.MUSIC_ROOT)}")
-            except OSError:
-                pass
+            except OSError as exc:
+                logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
         else:
             try:
                 rel = current_dir.relative_to(config.MUSIC_ROOT)

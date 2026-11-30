@@ -25,6 +25,8 @@ folder is a no-op.
 
 from __future__ import annotations
 
+import logging
+
 import os
 import shutil
 from pathlib import Path
@@ -58,16 +60,16 @@ def _move_contents(src: Path, dst: Path) -> None:
                 _move_contents(sub, target)
                 try:
                     sub.rmdir()
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
             else:
                 shutil.move(str(sub), str(target))
         except Exception as exc:  # noqa: BLE001
             print(f"  [warn] merge {sub}: {exc}")
     try:
         src.rmdir()
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
 
 def polish_library() -> None:

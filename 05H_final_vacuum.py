@@ -34,6 +34,8 @@ re-classify them under "Rescued/Unknown".
 
 from __future__ import annotations
 
+import logging
+
 import argparse
 import hashlib
 import json
@@ -150,8 +152,8 @@ def final_vacuum(rescue_lang: str) -> None:
             try:
                 os.rmdir(root)
                 print(f"[CLEAN] {current_dir.relative_to(config.MUSIC_ROOT)}")
-            except OSError:
-                pass
+            except OSError as exc:
+                logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
         else:
             print(
                 f"[BLOCK] {current_dir.relative_to(config.MUSIC_ROOT)} "

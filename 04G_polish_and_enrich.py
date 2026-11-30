@@ -31,6 +31,8 @@ original was hardcoded to English/Hindi).
 
 from __future__ import annotations
 
+import logging
+
 import difflib
 import json
 import os
@@ -241,8 +243,8 @@ def polish_and_enrich() -> None:
                     urllib.request.urlretrieve(meta["art_url"], art_path)
                     stats["art"] += 1
                     print("  [ART] ok")
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
             lyr_path = current_file.with_suffix(".txt")
             if not lyr_path.exists():
@@ -252,8 +254,8 @@ def polish_and_enrich() -> None:
                         lyr_path.write_text(lyrics, encoding="utf-8")
                         stats["lyrics"] += 1
                         print("  [LYRICS] ok")
-                    except OSError:
-                        pass
+                    except OSError as exc:
+                        logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
         time.sleep(0.4)
 
@@ -263,8 +265,8 @@ def polish_and_enrich() -> None:
                     json.dumps({"last_idx": idx, "stats": stats}),
                     encoding="utf-8",
                 )
-            except OSError:
-                pass
+            except OSError as exc:
+                logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
     print("\n--- Polishing complete ---")
     print(f"  metadata synced : {stats['denoised']}")

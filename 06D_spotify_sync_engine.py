@@ -104,8 +104,8 @@ def get_track_metadata(file_path: Path) -> dict:
             parts = file_path.relative_to(config.SORTED_ROOT).parts
             if len(parts) >= 2:
                 meta["artist"] = parts[1]
-        except ValueError:
-            pass
+        except ValueError as exc:
+            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
     return meta
 
 

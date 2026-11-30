@@ -31,6 +31,8 @@ Dependencies
 
 from __future__ import annotations
 
+import logging
+
 import os
 from pathlib import Path
 
@@ -61,8 +63,8 @@ def _read_tags(path: Path) -> dict:
                 "artist": (audio.get("artist") or [""])[0],
                 "title": (audio.get("title") or [""])[0],
             }
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
     return {"artist": "", "title": ""}
 
 

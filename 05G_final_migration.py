@@ -36,6 +36,8 @@ Supports ``--dry-run`` to print everything without touching disk.
 
 from __future__ import annotations
 
+import logging
+
 import argparse
 import json
 import os
@@ -121,8 +123,8 @@ def cleanup_empty_dirs(root_path: Path) -> None:
         try:
             if not os.listdir(root):
                 os.rmdir(root)
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
 
 def organize_all(dry_run: bool) -> dict[str, int]:
@@ -209,8 +211,8 @@ def organize_all(dry_run: bool) -> dict[str, int]:
                 dup_target.parent.mkdir(parents=True, exist_ok=True)
                 try:
                     shutil.move(str(extra_path), str(dup_target))
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
             stats["duplicates"] += 1
 
     if not dry_run:

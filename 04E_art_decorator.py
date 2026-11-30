@@ -37,6 +37,8 @@ Outputs
 
 from __future__ import annotations
 
+import logging
+
 import json
 import os
 import shutil
@@ -111,8 +113,8 @@ def cleanup_dirs(root_path: Path) -> None:
             if not os.listdir(root):
                 os.rmdir(root)
                 print(f"[CLEANUP] {root}")
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
 
 def migrate_and_fetch() -> None:
@@ -170,8 +172,8 @@ def migrate_and_fetch() -> None:
                             shutil.copy2(item, target_art)
                             stats["local_moved"] += 1
                             print(f"[LOCAL] {item.name} -> {dest_dir.name}")
-                        except OSError:
-                            pass
+                        except OSError as exc:
+                            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
             processed_folders.add(old_parent)
 
         # ---- Pass 2: iTunes fetch for identified albums missing art ----
@@ -188,8 +190,8 @@ def migrate_and_fetch() -> None:
                         urllib.request.urlretrieve(art_url, dest_dir / "cover.jpg")
                         stats["fetched"] += 1
                         print(f"[FETCH] {dest_dir.name}")
-                    except OSError:
-                        pass
+                    except OSError as exc:
+                        logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
                 processed_folders.add(dest_dir)
 
     print("\n[Step 2/2] Pruning empty folders...")

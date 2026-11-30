@@ -40,6 +40,8 @@ No hardcoded language names. The filename of each hint file (minus
 
 from __future__ import annotations
 
+import logging
+
 import json
 import os
 import shutil
@@ -157,8 +159,8 @@ def common_sense_sort() -> None:
         try:
             if not any(root_path.iterdir()):
                 root_path.rmdir()
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
     print("\n--- Common Sense Sort complete ---")
     for lang, count in sorted(per_language.items()):

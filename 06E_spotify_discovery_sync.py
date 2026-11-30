@@ -146,8 +146,8 @@ class DiscoveryEngine:
                 return json.loads(
                     config.SPOTIFY_DISCOVERY_STATE.read_text(encoding="utf-8")
                 )
-            except json.JSONDecodeError:
-                pass
+            except json.JSONDecodeError as exc:
+                logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
         return {"processed_artists": {}, "playlists": {}}
 
     def _save_state(self) -> None:

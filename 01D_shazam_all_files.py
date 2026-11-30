@@ -54,11 +54,23 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from pathlib import Path
 
 from shazamio import Shazam
 
 import config
+import pipeline_utils
+
+_LOG = pipeline_utils.configure_logging("shazam")
+
+
+def _retry_due(entry: dict) -> bool:
+    """A failed lookup becomes eligible again after the configured cooldown."""
+    if entry.get("success"):
+        return False
+    attempted = entry.get("attempted_at", 0)
+    return time.time() - attempted >= config.SHAZAM_RETRY_COOLDOWN_SECONDS
 
 
 async def identify_file(
@@ -75,8 +87,8 @@ async def identify_file(
     footprint for a 7k-track library.
     """
     key = str(filepath)
-    if key in results:
-        # Already identified in a previous run — skip the network call.
+    if key in results and not _retry_due(results[key]):
+        # Already handled (or recently failed) — skip the network call.
         return
 
     async with semaphore:
@@ -92,6 +104,7 @@ async def identify_file(
                     "title": track.get("title"),
                     "genres": track.get("genres", {}).get("primary", "Unknown"),
                     "success": True,
+                    "attempted_at": time.time(),
                 }
                 print(
                     f"MATCH: {results[key]['artist']} - {results[key]['title']}"
@@ -102,12 +115,19 @@ async def identify_file(
                     "title": None,
                     "success": False,
                     "error": "No match found",
+                    "attempted_at": time.time(),
                 }
                 print(f"NO MATCH: {filepath.name}")
         except Exception as exc:  # noqa: BLE001
-            # We deliberately do NOT persist the error in the results dict.
-            # A transient network failure should let the file be retried on
-            # the next run; storing a permanent failure entry would skip it.
+            # Persist a timestamped failure so transient errors are retried
+            # only after the cooldown instead of on every single run.
+            results[key] = {
+                "artist": None,
+                "title": None,
+                "success": False,
+                "error": str(exc),
+                "attempted_at": time.time(),
+            }
             print(f"ERROR {filepath.name}: {exc}")
 
 
@@ -148,7 +168,8 @@ async def run_mass_identification() -> None:
             path = Path(root) / file
             if path.suffix.lower() not in config.AUDIO_EXTENSIONS:
                 continue
-            if str(path) in results:
+            existing = results.get(str(path))
+            if existing and not _retry_due(existing):
                 continue
             all_files.append(path)
 
@@ -170,8 +191,7 @@ async def run_mass_identification() -> None:
 
         # Snapshot after every chunk so a Ctrl-C between chunks loses at
         # most ``chunk_size`` files worth of lookups.
-        with open(config.SHAZAM_RESULTS, "w", encoding="utf-8") as fh:
-            json.dump(results, fh, indent=4)
+        pipeline_utils.atomic_write_json(config.SHAZAM_RESULTS, results)
 
         done = min(i + chunk_size, len(all_files))
         print(f"Progress: {done}/{len(all_files)}")

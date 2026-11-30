@@ -54,6 +54,9 @@ import os
 from pathlib import Path
 
 import config
+import pipeline_utils
+
+_LOG = pipeline_utils.configure_logging("catalog")
 
 
 def get_file_hash(filepath: Path, blocksize: int = 65536) -> str | None:
@@ -84,6 +87,8 @@ def catalog_files() -> None:
     config.ensure_dirs()
 
     catalog: dict = {"files": [], "hashes": {}}
+    hash_cache = pipeline_utils.read_json(config.HASH_TIMESTAMPS, {})
+    log = pipeline_utils.configure_logging("catalog")
     total_scanned = 0
     duplicate_candidates = 0
 
@@ -97,16 +102,29 @@ def catalog_files() -> None:
                 continue
 
             total_scanned += 1
+            st = path.stat()
+            cached = hash_cache.get(str(path))
+            fresh = (
+                isinstance(cached, dict)
+                and cached.get("mtime_ns") == st.st_mtime_ns
+                and cached.get("size") == st.st_size
+                and cached.get("hash")
+            )
 
             file_info: dict = {
                 "path": str(path),
                 "name": path.name,
-                "size": path.stat().st_size,
+                "size": st.st_size,
                 "suffix": path.suffix.lower(),
             }
 
-            file_hash = get_file_hash(path)
+            file_hash = cached["hash"] if fresh else get_file_hash(path)
             if file_hash:
+                hash_cache[str(path)] = {
+                    "mtime_ns": st.st_mtime_ns,
+                    "size": st.st_size,
+                    "hash": file_hash,
+                }
                 file_info["hash"] = file_hash
                 bucket = catalog["hashes"].setdefault(file_hash, [])
                 if bucket:
@@ -121,9 +139,9 @@ def catalog_files() -> None:
     print(f"\nScan complete: {total_scanned} files total")
     print(f"  duplicate copies (same hash): {duplicate_candidates}")
 
-    with open(config.HASH_CATALOG, "w", encoding="utf-8") as fh:
-        json.dump(catalog, fh, indent=4)
-    print(f"\nCatalog written → {config.HASH_CATALOG}")
+    pipeline_utils.atomic_write_json(config.HASH_CATALOG, catalog)
+    pipeline_utils.atomic_write_json(config.HASH_TIMESTAMPS, hash_cache)
+    log.info("Catalog written to %s", config.HASH_CATALOG)
 
 
 if __name__ == "__main__":

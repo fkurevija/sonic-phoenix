@@ -34,9 +34,27 @@ spotipy refreshes it automatically.
 
 from __future__ import annotations
 
+import logging
+
+import atexit
+import os
+
 from typing import Optional
 
 import config
+
+
+def _harden_token_cache() -> None:
+    """Restrict the cached OAuth token to the current user where possible."""
+    path = config.SPOTIFY_TOKEN_CACHE
+    try:
+        if path.exists():
+            path.chmod(0o600)
+    except OSError as exc:
+        logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
+
+
+atexit.register(_harden_token_cache)
 
 
 def get_spotify_client() -> "spotipy.Spotify":  # noqa: F821 — forward string ref
@@ -66,6 +84,7 @@ def get_spotify_client() -> "spotipy.Spotify":  # noqa: F821 — forward string 
         cache_path=str(config.SPOTIFY_TOKEN_CACHE),
         open_browser=True,
     )
+    _harden_token_cache()
     return spotipy.Spotify(auth_manager=auth_manager)
 
 
@@ -77,4 +96,6 @@ def get_current_user_id(sp: Optional["spotipy.Spotify"] = None) -> str:  # noqa:
     arguments and we'll create one for you.
     """
     sp = sp or get_spotify_client()
-    return sp.current_user()["id"]
+    user_id = sp.current_user()["id"]
+    _harden_token_cache()
+    return user_id

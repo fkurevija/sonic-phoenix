@@ -23,6 +23,8 @@ entire file. Always inspect the result before relying on it.
 
 from __future__ import annotations
 
+import logging
+
 import argparse
 import json
 from pathlib import Path
@@ -48,8 +50,8 @@ def repair_json(path: Path) -> bool:
             path.write_text(fixed, encoding="utf-8")
             print("[ok] repaired by truncating to last full block.")
             return True
-        except json.JSONDecodeError:
-            pass
+        except json.JSONDecodeError as exc:
+            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
     # Strategy 2: aggressive char-by-char truncation.
     print("Falling back to character-by-character repair...")

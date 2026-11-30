@@ -27,12 +27,15 @@ removed before you run it.
 
 from __future__ import annotations
 
+import logging
+
 import os
 import shutil
 import stat
 from pathlib import Path
 
 import config
+import pipeline_utils
 
 
 def remove_readonly(func, path, _excinfo):
@@ -40,11 +43,12 @@ def remove_readonly(func, path, _excinfo):
     try:
         os.chmod(path, stat.S_IWRITE)
         func(path)
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
 
 def force_delete_unidentified() -> None:
+    pipeline_utils.require_confirm("05D_force_delete_residue.py")
     print("--- Phase 5D: Force-delete Unidentified residue ---")
     config.require_music_root()
 

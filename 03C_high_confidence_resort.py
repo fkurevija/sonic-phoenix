@@ -37,6 +37,8 @@ behaviour of the project.
 
 from __future__ import annotations
 
+import logging
+
 import argparse
 import json
 import os
@@ -63,8 +65,8 @@ def load_cache() -> dict:
         try:
             with open(CACHE_FILE, "r", encoding="utf-8") as fh:
                 return json.load(fh)
-        except (OSError, json.JSONDecodeError):
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
     return {}
 
 
@@ -165,8 +167,8 @@ def audit_and_resort(source: str, target: str, genre_keywords: set[str]) -> None
         try:
             if not os.listdir(root):
                 os.rmdir(root)
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
     print(f"\nClassified artists : {stats['classified_artists']}")
     print(f"Tracks moved       : {stats['moved_tracks']}")

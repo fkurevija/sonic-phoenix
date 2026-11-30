@@ -77,6 +77,9 @@ from mutagen.id3 import APIC, ID3, ID3NoHeaderError
 from mutagen.mp3 import MP3
 
 import config
+import pipeline_utils
+
+_LOG = pipeline_utils.configure_logging("enrich")
 
 ITUNES_URL = "https://itunes.apple.com/search"
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
@@ -255,10 +258,9 @@ def fetch_official(artist: str, title: str) -> dict | None:
                     f"{ITUNES_URL}?{params}",
                     headers={"User-Agent": USER_AGENT},
                 )
-                with urllib.request.urlopen(
+                data = pipeline_utils.urlopen_json_cached(
                     req, timeout=config.NETWORK_TIMEOUT_SECONDS
-                ) as response:
-                    data = json.loads(response.read().decode())
+                )
                 for res in data.get("results", []):
                     if is_match(
                         artist, title,
@@ -295,10 +297,9 @@ def fetch_lyrics(artist: str, title: str) -> str | None:
             f"{LRCLIB_SEARCH_URL}?{params}",
             headers={"User-Agent": LRCLIB_USER_AGENT},
         )
-        with urllib.request.urlopen(
+        results = pipeline_utils.urlopen_json_cached(
             req, timeout=config.NETWORK_TIMEOUT_SECONDS
-        ) as response:
-            results = json.loads(response.read().decode())
+        )
         for res in results:
             if is_match(
                 artist, title,
@@ -383,10 +384,9 @@ def embed_cover(file_path: Path, art_bytes: bytes) -> None:
 def download_art(art_url: str) -> bytes | None:
     try:
         req = urllib.request.Request(art_url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(
+        return pipeline_utils.urlopen_bytes_cached(
             req, timeout=config.NETWORK_TIMEOUT_SECONDS
-        ) as response:
-            return response.read()
+        )
     except Exception:  # noqa: BLE001
         return None
 

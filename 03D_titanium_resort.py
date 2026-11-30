@@ -51,6 +51,8 @@ partitions the library into "Japanese" and "Audit_Needed".
 
 from __future__ import annotations
 
+import logging
+
 import json
 import os
 import urllib.parse
@@ -292,8 +294,8 @@ def titanium_resort() -> None:
         try:
             if not os.listdir(root):
                 os.rmdir(root)
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
     print("\n--- Done ---")
     for k, v in stats.items():

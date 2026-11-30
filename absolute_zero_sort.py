@@ -79,6 +79,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import config
+import pipeline_utils
 
 HINTS_DIR = config._REPO_DIR / "config" / "language_hints"
 AUDIT_ROOT = config.UNIDENTIFIED_DIR / "Audit_Needed"
@@ -140,6 +141,7 @@ def _classify(artist_name: str, profiles: list[LanguageProfile]) -> str | None:
 
 
 def absolute_zero_sort() -> None:
+    pipeline_utils.require_confirm("absolute_zero_sort.py")
     print("--- Absolute Zero Sort: Audit_Needed residue cleanup ---")
     config.require_music_root()
     config.ensure_dirs()

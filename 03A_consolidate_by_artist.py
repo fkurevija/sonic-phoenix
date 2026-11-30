@@ -45,6 +45,8 @@ way whether your library is Hindi, Japanese, or Portuguese.
 
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import json
 import os
@@ -95,8 +97,8 @@ def _load_artist_map() -> dict[str, str]:
                 user_map = json.load(fh)
             if isinstance(user_map, dict):
                 combined.update({str(k): str(v) for k, v in user_map.items()})
-        except (OSError, json.JSONDecodeError):
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
     return combined
 
 

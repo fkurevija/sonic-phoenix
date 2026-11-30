@@ -31,6 +31,8 @@ files needed.
 
 from __future__ import annotations
 
+import logging
+
 import json
 import os
 import shutil
@@ -76,8 +78,8 @@ def cleanup_dirs(root_path: Path) -> None:
             if not os.listdir(root):
                 os.rmdir(root)
                 print(f"[CLEANUP] {root}")
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
 
 def deep_art_sync() -> None:
@@ -137,8 +139,8 @@ def deep_art_sync() -> None:
                     shutil.copy2(src, dst)
                     stats["local_migrated"] += 1
                     print(f"[SYNC] {img} -> {target.name}")
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
     # ---- 3. iTunes HD fetch for albums missing a canonical cover ----
     print("[3/3] Fetching missing HD covers...")
@@ -164,8 +166,8 @@ def deep_art_sync() -> None:
                 urllib.request.urlretrieve(art_url, path / "cover.jpg")
                 stats["fetched"] += 1
                 print(f"[HD] {album}")
-            except OSError:
-                pass
+            except OSError as exc:
+                logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
     print("\n[CLEANUP] Pruning empty folders...")
     cleanup_dirs(config.MUSIC_ROOT)

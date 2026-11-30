@@ -39,6 +39,8 @@ the language-merge behaviour too.
 
 from __future__ import annotations
 
+import logging
+
 import argparse
 import json
 import os
@@ -144,8 +146,8 @@ def simplify_library(merge: bool) -> None:
             if not os.listdir(root):
                 os.rmdir(root)
                 stats["pruned"] += 1
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
     print("\n--- Done ---")
     print(f"  tracks moved    : {stats['consolidated']}")
