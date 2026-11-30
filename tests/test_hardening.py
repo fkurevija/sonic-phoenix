@@ -104,10 +104,9 @@ class Finding01Shazam(unittest.TestCase):
 
         wrapper_result = {"track": {"subtitle": "A", "title": "T", "genres": {"primary": "Pop"}}}
         mock_recognize = mock.AsyncMock(return_value=wrapper_result)
-        # Patch both the module attribute AND shazamio's Shazam.recognize to be safe
-        # across environments where shazamio may or may not be pre-imported.
         original_shazam_recognize = shazam01d._shazam_recognize
         shazam01d._shazam_recognize = mock_recognize
+        print(f"DEBUG: shazam01d._shazam_recognize is mock_recognize: {shazam01d._shazam_recognize is mock_recognize}", file=sys.stderr)
         try:
             results = {}
             with contextlib.redirect_stdout(io.StringIO()):
