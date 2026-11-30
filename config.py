@@ -199,9 +199,14 @@ SPOTIFY_BACKUP_DIR = DATA_DIR / "spotify_backups"
 # ---------------------------------------------------------------------------
 # Tuning knobs
 # ---------------------------------------------------------------------------
-# Number of concurrent Shazam recogniser calls. 20 is aggressive but stable
+# Number of concurrent Shazam recogniser calls. 10 is a safe default
 # on a residential connection; drop to 5–10 if you see HTTP 429 responses.
 SHAZAM_CONCURRENCY: int = _env_int("SHAZAM_CONCURRENCY", 10)
+
+# Optional fallback for files Shazam cannot identify. Requires an AcoustID
+# API key and the fpcalc binary (from chromaprint). Without a key, the
+# fallback is skipped silently and Shazam failures remain unchanged.
+ACOUSTID_API_KEY: str = os.environ.get("ACOUSTID_API_KEY", "")
 
 # Retry policy for flaky network calls (Shazam, iTunes, LrcLib).
 NETWORK_RETRY_ATTEMPTS: int = _env_int("NETWORK_RETRY_ATTEMPTS", 3)

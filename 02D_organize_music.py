@@ -113,6 +113,19 @@ def sanitize_name(name: str | None, max_length: int = 100) -> str:
     return name.strip()[:max_length].strip().rstrip(".") or "Unknown"
 
 
+def read_album(path: Path) -> str | None:
+    """Read an existing Album tag so sorting doesn't default to Unknown Album."""
+    try:
+        audio = MutagenFile(str(path), easy=True)
+        tags = audio.tags if audio is not None else None
+        value = tags.get("album") if tags else None
+        if isinstance(value, list):
+            value = value[0] if value else None
+        return str(value).strip() if value else None
+    except Exception:  # noqa: BLE001 — tags are best-effort
+        return None
+
+
 def tag_file(path: Path, artist: str, title: str, album: str = "Unknown") -> None:
     """Best-effort write of Artist/Title/Album across MP3, FLAC and MP4.
 
@@ -193,7 +206,9 @@ def organize_once(dry_run: bool = False) -> dict | None:
         if result.get("success"):
             artist = sanitize_name(result.get("artist", "Unknown Artist"), 40)
             title = sanitize_name(result.get("title", f"Track_{h[:8]}"), 60)
-            album = sanitize_name(result.get("album", "Unknown Album"), 40)
+            album = sanitize_name(
+                result.get("album") or read_album(primary) or "Unknown Album", 40
+            )
             lang = detect_lang(f"{artist} {title}")
             target = (
                 config.SORTED_ROOT
@@ -221,6 +236,7 @@ def organize_once(dry_run: bool = False) -> dict | None:
                     primary,
                     result.get("artist", "Unknown"),
                     result.get("title", primary.stem),
+                    album,
                 )
 
             # Collision handling: append the first 8 hex of the hash.

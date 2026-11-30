@@ -65,6 +65,57 @@ import pipeline_utils
 _LOG = pipeline_utils.configure_logging("shazam")
 
 
+def _acoustid_fallback(filepath: Path) -> dict | None:
+    """Best-effort AcoustID/MusicBrainz lookup when Shazam finds no match.
+
+    Requires ``ACOUSTID_API_KEY`` and the ``fpcalc`` binary. Any failure here
+    is non-fatal: a Shazam failure is preserved when the fallback is unavailable.
+    """
+    if not config.ACOUSTID_API_KEY:
+        return None
+    try:
+        import acoustid
+    except ImportError:
+        _LOG.warning("AcoustID fallback requested but pyacoustid is not installed")
+        return None
+
+    try:
+        duration, fingerprint = acoustid.fingerprint_file(str(filepath))
+        response = acoustid.lookup(
+            config.ACOUSTID_API_KEY,
+            fingerprint,
+            duration,
+            meta=["recordings", "releases", "artists"],
+        )
+        results = response.get("results") or []
+        if not results:
+            return None
+        best = max(results, key=lambda r: r.get("score", 0) or 0)
+        recordings = best.get("recordings") or []
+        if not recordings:
+            return None
+        rec = recordings[0]
+        artists = rec.get("artists") or []
+        artist = artists[0].get("name") if artists else None
+        title = rec.get("title")
+        if not artist or not title:
+            return None
+        releases = rec.get("releases") or []
+        album = releases[0].get("title") if releases else None
+        return {
+            "artist": artist,
+            "title": title,
+            "album": album,
+            "genres": "Unknown",
+            "success": True,
+            "source": "acoustid",
+            "attempted_at": time.time(),
+        }
+    except Exception as exc:  # noqa: BLE001 — fallback must never break the phase
+        _LOG.warning("AcoustID fallback failed for %s: %s", filepath.name, exc)
+        return None
+
+
 def _retry_due(entry: dict) -> bool:
     """A failed lookup becomes eligible again after the configured cooldown."""
     if entry.get("success"):
@@ -110,25 +161,39 @@ async def identify_file(
                     f"MATCH: {results[key]['artist']} - {results[key]['title']}"
                 )
             else:
+                fallback = await asyncio.to_thread(_acoustid_fallback, filepath)
+                if fallback:
+                    results[key] = fallback
+                    print(
+                        f"ACOUSTID MATCH: {fallback['artist']} - {fallback['title']}"
+                    )
+                else:
+                    results[key] = {
+                        "artist": None,
+                        "title": None,
+                        "success": False,
+                        "error": "No match found",
+                        "attempted_at": time.time(),
+                    }
+                    print(f"NO MATCH: {filepath.name}")
+        except Exception as exc:  # noqa: BLE001
+            # Persist a timestamped failure so transient errors are retried
+            # only after the cooldown instead of on every single run.
+            fallback = await asyncio.to_thread(_acoustid_fallback, filepath)
+            if fallback:
+                results[key] = fallback
+                print(
+                    f"ACOUSTID MATCH: {fallback['artist']} - {fallback['title']}"
+                )
+            else:
                 results[key] = {
                     "artist": None,
                     "title": None,
                     "success": False,
-                    "error": "No match found",
+                    "error": str(exc),
                     "attempted_at": time.time(),
                 }
-                print(f"NO MATCH: {filepath.name}")
-        except Exception as exc:  # noqa: BLE001
-            # Persist a timestamped failure so transient errors are retried
-            # only after the cooldown instead of on every single run.
-            results[key] = {
-                "artist": None,
-                "title": None,
-                "success": False,
-                "error": str(exc),
-                "attempted_at": time.time(),
-            }
-            print(f"ERROR {filepath.name}: {exc}")
+                print(f"ERROR {filepath.name}: {exc}")
 
 
 async def run_mass_identification() -> None:

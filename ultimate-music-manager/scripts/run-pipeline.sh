@@ -138,6 +138,7 @@ STEPS+=("Phase 3|03D_titanium_resort.py|Final structural enforcement pass")
 
 # Phase 4 — Enrichment
 STEPS+=("Phase 4|04I_polish_and_enrich_v6.py|Enrich tags (iTunes + LrcLib lyrics + cover art)")
+STEPS+=("Phase 4|04J_resort_enriched.py|Re-sort files after enrichment fills album tags")
 
 # Phase 5 — Finalization
 STEPS+=("Phase 5|05I_finalize_catalog.py|Lock the master catalog (final_catalog.json)")

@@ -6,8 +6,6 @@ This is `fkurevija/sonic-phoenix`, a hardened fork of `drajb/sonic-phoenix`. See
 
 # Sonic Phoenix
 
-> **AI Disclosure:** Portions of this codebase, documentation, or tests were generated or refactored with the assistance of AI tools (e.g. GitHub Copilot, Claude, ChatGPT). All AI-generated outputs have been reviewed, tested, and verified by human maintainers.
-
 A reproducible, resumable, language-agnostic pipeline for turning a chaotic folder of audio files into a clean `Language/Artist/Album/Artist - Title.ext` library with correct ID3 tags, embedded cover art, and synchronised lyrics — then optionally pushing the result into Spotify playlists and exposing it to AI agents for on-demand playlist curation.
 
 The pipeline is broken into seven phases numbered `01`–`06` plus a Phase 7 AI skill. Each phase is a series of small, independent scripts that write their state to disk so you can stop, inspect, edit, and resume at any point without redoing work.
@@ -17,6 +15,10 @@ The pipeline is broken into seven phases numbered `01`–`06` plus a Phase 7 AI 
 ## Resumable stages and progress
 
 The runner keeps a saved stage ledger in `<DATA_DIR>/pipeline_state.json`. If a run is interrupted, re-run with `bash ultimate-music-manager/scripts/run-pipeline.sh --resume` to skip stages already marked completed. Use `--status` to inspect the ledger, `--reset` to clear it, and `status.sh` to see both stage status and data-file progress. The default `SHAZAM_CONCURRENCY` is 10 to reduce rate-limit risk.
+
+## Identification fallback
+
+Set `ACOUSTID_API_KEY` in `.env` to enable an AcoustID + MusicBrainz fallback when Shazam returns no match. The `fpcalc` binary from chromaprint is required; without it, Shazam failures are left unchanged. Identification is already highly accurate on clean samples, so this is mainly for difficult or heavily degraded tracks.
 
 ## One-step setup (Linux/macOS)
 

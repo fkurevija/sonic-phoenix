@@ -487,6 +487,10 @@ def polish_and_enrich() -> None:
     print(f"  lyrics       : {stats['lyrics']}")
     print(f"  pre-clean    : {stats['skipped']}")
 
+    report = {"total": total, "timestamp": time.time(), **stats}
+    pipeline_utils.atomic_write_json(config.ENRICHMENT_REPORT, report)
+    print(f"  report       : {config.ENRICHMENT_REPORT}")
+
 
 if __name__ == "__main__":
     polish_and_enrich()

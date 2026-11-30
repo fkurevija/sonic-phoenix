@@ -11,6 +11,7 @@ metadata:
         - SPOTIFY_CLIENT_SECRET
         - SPOTIFY_REDIRECT_URI
         - SHAZAM_CONCURRENCY
+        - ACOUSTID_API_KEY
         - ITUNES_COUNTRIES
         - SORTED_ROOT
         - DATA_DIR
@@ -92,7 +93,8 @@ MUSIC_ROOT=/path/to/your/music
 # OPTIONAL — override any of these defaults:
 # SORTED_ROOT=/path/to/your/music/Sorted
 # DATA_DIR=/path/to/your/music/.data
-# SHAZAM_CONCURRENCY=20
+# SHAZAM_CONCURRENCY=10
+# ACOUSTID_API_KEY=your-acoustid-key   # optional Shazam-failure fallback
 # ITUNES_COUNTRIES=US,GB
 ```
 
@@ -166,7 +168,7 @@ Each script is resumable — if interrupted, re-run it and it picks up where it 
 
 **When to use 01B vs 01D:** If your collection has clean tags on most files, use 01A then 01B (faster — only fingerprints untagged files). If tags are unreliable (generic names like "Track 01", meaningless album fields, garbled metadata), use 01D to fingerprint everything and cross-validate against the acoustic results.
 
-**Shazam rate limiting:** If you see HTTP 429 errors, lower `SHAZAM_CONCURRENCY` in your `.env` (try 5-10).
+**Shazam rate limiting:** If you see HTTP 429 errors, lower `SHAZAM_CONCURRENCY` in your `.env` (try 5-10). Set `ACOUSTID_API_KEY` to enable a MusicBrainz/AcoustID fallback for files Shazam misses (requires `fpcalc`).
 
 ### Phase 2: Cataloguing and Deduplication
 
@@ -189,6 +191,7 @@ Each script is resumable — if interrupted, re-run it and it picks up where it 
 
 | Script | Status | Purpose |
 |--------|--------|---------|
+| `04J_resort_enriched.py` | Phase 4 | Re-sorts into final folders after 4I fills Album tags. |
 | `04I_polish_and_enrich_v6.py` | CANONICAL | The single enrichment entry point. Cleans junk from tags (quality markers, description artifacts, miscellaneous noise), enriches via iTunes Search API (artist, title, album, release date, artwork), fetches synchronized lyrics from LrcLib, embeds cover art into ID3 tags. |
 
 **iTunes rate limiting:** The script rotates queries across country codes (default: US, GB). Add more via `ITUNES_COUNTRIES=US,GB,AU,CA` in `.env`.

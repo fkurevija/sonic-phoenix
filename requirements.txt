@@ -34,3 +34,4 @@ spotipy>=2.24          # Spotify Web API client with OAuth helper
 python-dotenv>=1.0     # Lets config.py read a local .env file.
                        # Without this, env vars must be set in the shell
                        # before running the scripts.
+pyacoustid>=1.3.0  # optional: Shazam failure fallback (needs fpcalc)
