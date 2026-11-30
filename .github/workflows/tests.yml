@@ -19,6 +19,12 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
       - name: Syntax checks
-        run: bash scripts/run-tests.sh --syntax-only
+        run: |
+          python -m compileall -q .
+          bash scripts/run-tests.sh --syntax-only
       - name: Unit tests
         run: python -m unittest discover -s tests -v
+      - name: Pytest suite
+        run: python -m pytest -q
+      - name: Import/smoke all active phase scripts
+        run: python tests/smoke_all_phases.py

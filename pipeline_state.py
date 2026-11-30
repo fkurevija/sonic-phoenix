@@ -7,17 +7,33 @@ import sys
 import config
 import pipeline_utils
 
-STATE = config.DATA_DIR / "pipeline_state.json"
+def _state_path() -> Path:
+    """Durable stage ledger: STATE_DIR, not the disposable DATA_DIR cache."""
+    return config.STATE_DIR / "pipeline_state.json"
 
 
 def load() -> dict:
     with pipeline_utils.file_lock("pipeline_state"):
-        return pipeline_utils.read_json(STATE, {"version": 1, "steps": {}})
+        return pipeline_utils.read_json(_state_path(), {"version": 1, "steps": {}})
 
 
 def save(state: dict) -> None:
     with pipeline_utils.file_lock("pipeline_state"):
-        pipeline_utils.atomic_write_json(STATE, state)
+        pipeline_utils.atomic_write_json(_state_path(), state)
+
+
+def mark_stage(script: str, status: str) -> None:
+    """Record one stage status (callers own the exit-code semantics)."""
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    state = load()
+    entry = state.setdefault("steps", {}).setdefault(script, {})
+    entry["status"] = status
+    entry["updated_at"] = now
+    if status == "running":
+        entry["started_at"] = now
+    if status in ("completed", "completed_with_failures", "failed"):
+        entry["finished_at"] = now
+    save(state)
 
 
 def main() -> None:
@@ -39,7 +55,7 @@ def main() -> None:
         entry["updated_at"] = now
         if status == "running":
             entry["started_at"] = now
-        if status in ("completed", "failed"):
+        if status in ("completed", "completed_with_failures", "failed"):
             entry["finished_at"] = now
         save(state)
     elif cmd == "show":

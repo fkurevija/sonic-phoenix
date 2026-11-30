@@ -36,7 +36,7 @@ DUPLICATES_STAGING default: ``<MUSIC_ROOT>/sonic-phoenix/Duplicates_Staging``
 UNIDENTIFIED_DIR   default: ``<SORTED_ROOT>/Unidentified``
 FFMPEG_BIN         default: ``<MUSIC_ROOT>/ffmpeg/bin`` (optional; only used
                    by Shazam scripts that need to decode non-MP3 formats)
-SHAZAM_CONCURRENCY default: 20   (how many Shazam identify calls run in
+SHAZAM_CONCURRENCY default: 10   (how many Shazam identify calls run in
                                   parallel — lower this if you get rate
                                   limited)
 ITUNES_COUNTRIES   default: "US,GB" (comma-separated list of ITunes country
@@ -142,10 +142,15 @@ MUSIC_ROOT: Path = _env_path("MUSIC_ROOT", _REPO_DIR.parent)
 #   <SORTED_ROOT>/<Language>/<Artist>/<Album>/<Artist> - <Title>.<ext>
 SORTED_ROOT: Path = _env_path("SORTED_ROOT", MUSIC_ROOT / "Sorted")
 
-# Working data: catalogs, Shazam results, enrichment caches, state files.
-# This directory holds machine-generated JSON and is safe to delete between
-# runs (everything in it can be regenerated).
+# Working data: catalogs, Shazam results, enrichment caches, transient logs.
+# Machine-generated and normally safe to delete between runs -- but check
+# STATE_DIR first, because durable backups/state deliberately live there.
 DATA_DIR: Path = _env_path("DATA_DIR", MUSIC_ROOT / ".data")
+
+# Durable state: backups, origin maps and resumable ledgers. This directory
+# must survive a DATA_DIR cache purge. Back it up before deleting DATA_DIR;
+# guard_data_dir_deletion() refuses a purge that would take it with it.
+STATE_DIR: Path = _env_path("STATE_DIR", DATA_DIR / "state")
 
 # Staging area for suspected duplicates. The pipeline NEVER deletes audio;
 # it only moves into this folder so the user can review and delete manually.
@@ -184,23 +189,21 @@ HASH_TIMESTAMPS = DATA_DIR / "hash_timestamps.json"
 
 # Phase 4 — Enrichment caches and reports
 ENRICHMENT_REPORT = DATA_DIR / "enrichment_report.json"
-ORIGIN_MAP = DATA_DIR / "origin_map.json"
+ORIGIN_MAP = STATE_DIR / "origin_map.json"
 PUBLISH_REPORT = DATA_DIR / "publish_report.json"
 IN_PLACE_REPORT = DATA_DIR / "in_place_enrichment_report.json"
-IN_PLACE_STATE = DATA_DIR / "in_place_state.json"
-TAG_BACKUP_DIR = DATA_DIR / "tag_backups"
-ORIGIN_MAP = DATA_DIR / "origin_map.json"
-PUBLISH_REPORT = DATA_DIR / "publish_report.json"
-MISMATCH_REPORT = DATA_DIR / "mismatch_report.json"
+IN_PLACE_STATE = STATE_DIR / "in_place_state.json"
+TAG_BACKUP_DIR = STATE_DIR / "tag_backups"
+MISMATCH_REPORT = STATE_DIR / "mismatch_report.json"
 
 # Phase 5 — Finalised, read-only library snapshot
 FINAL_CATALOG = DATA_DIR / "final_catalog.json"
 
 # Phase 6 — Spotify sync state (resumable)
 SPOTIFY_TOKEN_CACHE = DATA_DIR / ".spotify_token_cache"
-SPOTIFY_SYNC_STATE = DATA_DIR / "spotify_sync_state.json"
-SPOTIFY_DISCOVERY_STATE = DATA_DIR / "discovery_sync_state.json"
-SPOTIFY_BACKUP_DIR = DATA_DIR / "spotify_backups"
+SPOTIFY_SYNC_STATE = STATE_DIR / "spotify_sync_state.json"
+SPOTIFY_DISCOVERY_STATE = STATE_DIR / "discovery_sync_state.json"
+SPOTIFY_BACKUP_DIR = STATE_DIR / "spotify_backups"
 
 
 # ---------------------------------------------------------------------------
@@ -228,12 +231,23 @@ NETWORK_TIMEOUT_SECONDS: int = _env_int("NETWORK_TIMEOUT_SECONDS", 60)
 SHAZAM_RETRY_COOLDOWN_SECONDS: int = _env_int("SHAZAM_RETRY_COOLDOWN_SECONDS", 3600)
 NETWORK_CACHE_DIR: Path = _env_path("NETWORK_CACHE_DIR", DATA_DIR / "network_cache")
 
+# File-backed breaker policy, shared by the Shazam, Lidarr and iTunes callers.
+CIRCUIT_BREAKER_THRESHOLD: int = _env_int("CIRCUIT_BREAKER_THRESHOLD", 5)
+CIRCUIT_BREAKER_COOLDOWN_SECONDS: int = _env_int("CIRCUIT_BREAKER_COOLDOWN_SECONDS", 300)
+# Ceiling for the adaptive Shazam concurrency controller.
+SHAZAM_MAX_CONCURRENCY: int = _env_int("SHAZAM_MAX_CONCURRENCY", 20)
+
 # iTunes Search API country codes we rotate through to dodge regional rate
 # limits. If the first country returns a 403 we retry with the next one.
 ITUNES_COUNTRIES: list[str] = _env_list("ITUNES_COUNTRIES", ["US", "GB"])
 
 # Audio file extensions the pipeline recognises. Add or remove freely.
 AUDIO_EXTENSIONS: set[str] = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".wma", ".aac", ".opus"}
+
+# Discovery is broader than tagging: these are the only formats our tag
+# writers (mutagen EasyID3/FLAC/MP4) can actually update. Enrichers must
+# explicitly skip discoverable-but-untaggable files.
+TAGGABLE_EXTENSIONS: set[str] = {".mp3", ".flac", ".m4a", ".mp4"}
 
 
 # ---------------------------------------------------------------------------
@@ -285,7 +299,7 @@ def ensure_dirs() -> None:
     Scripts call this at the start of ``main()`` so a fresh checkout can run
     end-to-end without the user having to pre-create folders.
     """
-    for directory in (DATA_DIR, DUPLICATES_STAGING, SORTED_ROOT, UNIDENTIFIED_DIR):
+    for directory in (DATA_DIR, STATE_DIR, DUPLICATES_STAGING, SORTED_ROOT, UNIDENTIFIED_DIR):
         directory.mkdir(parents=True, exist_ok=True)
 
 
@@ -302,6 +316,29 @@ def ensure_ffmpeg_on_path() -> None:
         ffmpeg_str = str(FFMPEG_BIN)
         if ffmpeg_str not in current:
             os.environ["PATH"] = ffmpeg_str + os.pathsep + current
+
+
+def lyrics_enabled(explicit: bool | None = None) -> bool:
+    """Single source for the lyric-sidecar policy: opt-in everywhere.
+
+    CLI callers pass their explicit flag; when no flag is given the process
+    environment may opt in with SONIC_PHOENIX_LYRICS=1.
+    """
+    if explicit is not None:
+        return bool(explicit)
+    return os.environ.get("SONIC_PHOENIX_LYRICS", "").strip().lower() in {
+        "1", "true", "yes", "on"}
+
+
+def guard_data_dir_deletion(path: Path) -> None:
+    """Refuse to delete a tree that contains durable state or backups."""
+    target = Path(path).resolve()
+    durable = STATE_DIR.resolve()
+    if target == durable or durable.is_relative_to(target):
+        raise SystemExit(
+            f"[config] Refusing to delete {target}: durable state lives at "
+            f"{durable}. Move or back up STATE_DIR before purging caches."
+        )
 
 
 def require_music_root() -> Path:
@@ -341,6 +378,7 @@ def describe() -> str:
         f"MUSIC_ROOT          : {MUSIC_ROOT}",
         f"SORTED_ROOT         : {SORTED_ROOT}",
         f"DATA_DIR            : {DATA_DIR}",
+        f"STATE_DIR           : {STATE_DIR}",
         f"DUPLICATES_STAGING  : {DUPLICATES_STAGING}",
         f"UNIDENTIFIED_DIR    : {UNIDENTIFIED_DIR}",
         f"FFMPEG_BIN          : {FFMPEG_BIN} (exists: {FFMPEG_BIN.exists()})",

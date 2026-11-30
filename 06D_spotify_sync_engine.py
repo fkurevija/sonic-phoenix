@@ -51,6 +51,7 @@ Failure handling
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -58,6 +59,7 @@ import time
 from pathlib import Path
 
 import config
+import pipeline_utils
 from spotify_auth import get_current_user_id, get_spotify_client
 
 try:
@@ -80,6 +82,12 @@ def _setup_logger() -> None:
             logging.StreamHandler(),
         ],
     )
+
+
+def track_identity(meta: dict) -> str:
+    """Stable key for a track regardless of where its file is moved."""
+    key = f"{meta.get('artist', '').strip().lower()}|{meta.get('title', '').strip().lower()}"
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
 
 
 def get_track_metadata(file_path: Path) -> dict:
@@ -117,20 +125,14 @@ class SyncEngine:
 
     # ---- state ----
     def _load_state(self) -> dict:
-        if config.SPOTIFY_SYNC_STATE.exists():
-            try:
-                return json.loads(
-                    config.SPOTIFY_SYNC_STATE.read_text(encoding="utf-8")
-                )
-            except json.JSONDecodeError:
-                return {"processed_files": {}, "playlists": {}}
-        return {"processed_files": {}, "playlists": {}}
+        with pipeline_utils.file_lock("spotify_sync_state"):
+            return pipeline_utils.read_json(
+                config.SPOTIFY_SYNC_STATE, {"processed_files": {}, "playlists": {}}
+            )
 
     def _save_state(self) -> None:
-        config.SPOTIFY_SYNC_STATE.write_text(
-            json.dumps(self.state, indent=4),
-            encoding="utf-8",
-        )
+        with pipeline_utils.file_lock("spotify_sync_state"):
+            pipeline_utils.atomic_write_json(config.SPOTIFY_SYNC_STATE, self.state)
 
     # ---- playlist ----
     def get_or_create_playlist(self, name: str) -> str:
@@ -210,7 +212,11 @@ class SyncEngine:
             except ValueError:
                 continue
 
-            existing = self.state["processed_files"].get(rel_path)
+            identity = track_identity(meta)
+            existing = (
+                self.state["processed_files"].get(identity)
+                or self.state["processed_files"].get(rel_path)
+            )
             if existing and existing.get("status") == "synced":
                 continue
 
@@ -224,9 +230,10 @@ class SyncEngine:
             if track_data:
                 uri = track_data["uri"]
                 pending_by_playlist.setdefault(playlist_id, []).append(uri)
-                self.state["processed_files"][rel_path] = {
+                self.state["processed_files"][identity] = {
                     "status": "matched",
                     "uri": uri,
+                    "path": rel_path,
                     "matched_as": (
                         f"{track_data['name']} / "
                         f"{track_data['artists'][0]['name']}"
@@ -237,8 +244,9 @@ class SyncEngine:
                     f"{track_data['artists'][0]['name']}"
                 )
             else:
-                self.state["processed_files"][rel_path] = {
+                self.state["processed_files"][identity] = {
                     "status": "failed",
+                    "path": rel_path,
                     "reason": "No search results",
                 }
                 logging.warning(

@@ -8,19 +8,39 @@ copies in place as the pipeline's working set.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
+import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 import config
 import pipeline_utils
 
 
+def _atomic_backup(home: Path, backup: Path) -> None:
+    """Copy to a versioned backup via a temp file, never leaving a partial copy."""
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=backup.name + ".", suffix=".tmp", dir=backup.parent)
+    os.close(fd)
+    try:
+        shutil.copy2(home, tmp)
+        os.replace(tmp, backup)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
 def main() -> None:
+    pipeline_utils.require_confirm("05J_publish_to_home.py")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry", action="store_true")
     parser.add_argument("--overwrite", action="store_true",
                         help="Replace an existing home file (backed up first).")
+    parser.add_argument("--confirm", action="store_true",
+                        help="Acknowledge that publishing overwrites files (or set SONIC_PHOENIX_CONFIRM=1).")
     args = parser.parse_args()
 
     origin_map = pipeline_utils.read_json(config.ORIGIN_MAP, {})
@@ -28,7 +48,7 @@ def main() -> None:
         print(f"[error] {config.ORIGIN_MAP} is empty. Run 02D first.")
         return
 
-    backup_dir = config.DATA_DIR / "publish_backups"
+    backup_dir = config.STATE_DIR / "publish_backups"
     report: dict = {"timestamp": time.time(), "dry": args.dry,
                     "copied": [], "skipped": [], "failed": [], "missing": []}
 
@@ -39,21 +59,32 @@ def main() -> None:
             report["missing"].append({"hash": hash_key, "path": str(src)})
             print(f"[missing] {src}")
             continue
-        if not home.parent.exists():
-            home.parent.mkdir(parents=True, exist_ok=True)
-
+        # An existing home file is left untouched unless the caller opts in;
+        # equal file sizes are NOT evidence that the files are the same.
         if home.exists() and not args.overwrite:
-            if home.stat().st_size == src.stat().st_size:
-                report["skipped"].append(str(home))
-                continue
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            backup = backup_dir / f"{home.stem} ({hash_key[:8]}){home.suffix}"
-            shutil.copy2(home, backup)
+            report["skipped"].append(str(home))
+            print(f"[skip] {home} exists (use --overwrite to replace)")
+            continue
 
+        # Dry runs must not create directories or backups.
         if args.dry:
             print(f"[DRY] {src.name} -> {home}")
             report["copied"].append({"from": str(src), "to": str(home), "dry": True})
             continue
+
+        if not home.parent.exists():
+            home.parent.mkdir(parents=True, exist_ok=True)
+
+        if home.exists():
+            stamp = datetime.now().strftime("%Y%m%dT%H%M%S%f")
+            backup = backup_dir / f"{home.stem} ({hash_key[:8]})-{stamp}{home.suffix}"
+            counter = 1
+            while backup.exists():
+                backup = backup_dir / (
+                    f"{home.stem} ({hash_key[:8]})-{stamp}-{counter}{home.suffix}")
+                counter += 1
+            _atomic_backup(home, backup)
+            print(f"[backup] {home} -> {backup}")
         try:
             shutil.copy2(src, home)
             for extra in src.parent.glob(f"{src.stem}.*"):

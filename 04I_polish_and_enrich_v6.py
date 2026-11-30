@@ -332,6 +332,15 @@ def rename_file(file_path: Path, official_title: str) -> Path:
             new_path = file_path.parent / f"{clean_title} ({counter}){file_path.suffix}"
             counter += 1
         os.rename(file_path, new_path)
+        with pipeline_utils.file_lock("origin_map"):
+            origin_map = pipeline_utils.read_json(config.ORIGIN_MAP, {})
+            changed = False
+            for entry in origin_map.values():
+                if entry.get("sorted_path") == str(file_path):
+                    entry["sorted_path"] = str(new_path)
+                    changed = True
+            if changed:
+                pipeline_utils.atomic_write_json(config.ORIGIN_MAP, origin_map)
         return new_path
     except OSError:
         return file_path
@@ -394,7 +403,8 @@ def download_art(art_url: str) -> bytes | None:
 # ---------------------------------------------------------------------------
 # Main pipeline
 # ---------------------------------------------------------------------------
-def polish_and_enrich() -> None:
+def polish_and_enrich(lyrics: bool = False) -> None:
+    want_lyrics = config.lyrics_enabled(lyrics)
     print("--- Phase 4I: Polish + enrich (canonical) ---")
     config.require_music_root()
     config.ensure_dirs()
@@ -424,8 +434,9 @@ def polish_and_enrich() -> None:
         path_clean = clean_alpha(str(fpath))
         is_clean_path = not any(tok in path_clean for tok in DIRTY_PATH_TOKENS)
 
-        # Already enriched + clean → skip the cheap way.
-        if art_path.exists() and lyr_path.exists() and is_clean_path:
+        # Already enriched + clean → skip the cheap way. Lyrics are opt-in,
+        # so with --lyrics off a missing .txt sidecar does not force a fetch.
+        if art_path.exists() and (not want_lyrics or lyr_path.exists()) and is_clean_path:
             stats["skipped"] += 1
             if idx % 100 == 0:
                 print(f"[{idx}/{total}] skip (clean): {title}")
@@ -464,9 +475,9 @@ def polish_and_enrich() -> None:
                 except OSError as exc:
                     print(f"  [ART] {exc}")
 
-        # 4. Lyrics
+        # 4. Lyrics -- single-sourced opt-in policy shared with enrich_in_place
         lyr_path = curr_file.with_suffix(".txt")
-        if not lyr_path.exists():
+        if want_lyrics and not lyr_path.exists():
             lyrics = fetch_lyrics(meta["artist"], meta["title"])
             if lyrics:
                 try:
@@ -493,4 +504,13 @@ def polish_and_enrich() -> None:
 
 
 if __name__ == "__main__":
-    polish_and_enrich()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--lyrics",
+        action="store_true",
+        help="Fetch and write LrcLib lyric sidecars (opt-in; default off).",
+    )
+    args = parser.parse_args()
+    polish_and_enrich(lyrics=args.lyrics)

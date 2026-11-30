@@ -251,15 +251,21 @@ for i in "${!STEPS[@]}"; do
     "$PYTHON" "$STATE_HELPER" mark "$script" running
 
     if ! "$PYTHON" "$REPO_ROOT/$script" $args; then
-        "$PYTHON" "$STATE_HELPER" mark "$script" failed
-        "$PYTHON" -c "import pipeline_utils; pipeline_utils.log_event('pipeline_step', stage='$script', status='failed')"
-        echo ""
-        printf "${RED}[FAILED] %s exited with a non-zero status.${NC}\n" "$script"
-        printf "         Pipeline stopped at step %d of %d.\n" "$step_num" "$TOTAL"
-        printf "         Fix the issue and re-run with --resume to skip completed stages.\n"
-        exit 1
+        stage_status=$("$PYTHON" "$STATE_HELPER" get "$script")
+        if [ "$stage_status" = "completed_with_failures" ]; then
+            printf "${YELLOW}[WARN]${NC} %s finished with failures but did not abort the pipeline.${NC}\n" "$script"
+        else
+            "$PYTHON" "$STATE_HELPER" mark "$script" failed
+            "$PYTHON" -c "import pipeline_utils; pipeline_utils.log_event('pipeline_step', stage='$script', status='failed')"
+            echo ""
+            printf "${RED}[FAILED] %s exited with a non-zero status.${NC}\n" "$script"
+            printf "         Pipeline stopped at step %d of %d.\n" "$step_num" "$TOTAL"
+            printf "         Fix the issue and re-run with --resume to skip completed stages.\n"
+            exit 1
+        fi
+    elif [ "$("$PYTHON" "$STATE_HELPER" get "$script")" != "completed_with_failures" ]; then
+        "$PYTHON" "$STATE_HELPER" mark "$script" completed
     fi
-    "$PYTHON" "$STATE_HELPER" mark "$script" completed
     "$PYTHON" -c "import pipeline_utils; pipeline_utils.log_event('pipeline_step', stage='$script', status='completed')"
 
     STEP_END=$(date +%s)

@@ -70,7 +70,7 @@ DRY_RUN = False
 
 # Where audit trails land.
 LOG_FILE = config.DATA_DIR / "consolidation_log.json"
-MISMATCH_FILE = config.DATA_DIR / "mismatch_report.json"
+MISMATCH_FILE = config.MISMATCH_REPORT
 IDENTITY_CACHE = config.DATA_DIR / "artist_identity_cache.json"
 MUSIC_EXTS = (".mp3", ".flac")
 
@@ -234,6 +234,10 @@ def consolidate() -> None:
             if Path(root) == lang_path:
                 continue  # skip the artist root itself
 
+            # The walked directory is the artist folder whose files we are
+            # considering; derive it here instead of reading an undefined name.
+            current_folder = Path(root).name
+
             is_site_folder = (
                 "www." in current_folder
                 or "Pagalworld" in current_folder
@@ -364,11 +368,17 @@ def consolidate() -> None:
 if __name__ == "__main__":
     import argparse
 
+    pipeline_utils.require_confirm("03A_consolidate_by_artist.py")
     parser = argparse.ArgumentParser(description="Sonic Phoenix — 3A consolidation")
     parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print planned moves without touching disk.",
+    )
+    parser.add_argument(
+        "--confirm",
+        action="store_true",
+        help="Acknowledge that this stage moves files (or set SONIC_PHOENIX_CONFIRM=1).",
     )
     args = parser.parse_args()
     if args.dry_run:
