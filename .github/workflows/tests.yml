@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  unit:
+  syntax:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +18,47 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-      - name: Syntax checks
+      - name: Compile all active phase scripts
         run: bash scripts/run-tests.sh --syntax-only
-      - name: Unit tests
-        run: python -m unittest discover -s tests -v
+
+  unit-hardening:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Unit tests (hardening)
+        run: pytest tests/test_hardening.py -v
+
+  unit-enrich-in-place:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Unit tests (enrich in place)
+        run: pytest tests/test_enrich_in_place.py -v
+
+  unit-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Smoke test all active phase scripts
+        run: pytest tests/smoke_all_phases.py -v
