@@ -100,23 +100,26 @@ class Finding01Shazam(unittest.TestCase):
     def test_identify_file_routes_through_wrapper(self):
         class FakeRecognizer:
             async def recognize(self, key):
-                return {"track": {"title": "T"}}
+                return {"track": {"subtitle": "A", "title": "T", "genres": {"primary": "Pop"}}}
 
-        wrapper_result = {"track": {"subtitle": "A", "title": "T", "genres": {"primary": "Pop"}}}
-        mock_recognize = mock.AsyncMock(return_value=wrapper_result)
-        original_shazam_recognize = shazam01d._shazam_recognize
-        shazam01d._shazam_recognize = mock_recognize
-        print(f"DEBUG: shazam01d._shazam_recognize is mock_recognize: {shazam01d._shazam_recognize is mock_recognize}", file=sys.stderr)
+        recognizer_calls = []
+        original_recognize = FakeRecognizer.recognize
+
+        async def counting_recognize(self, key):
+            recognizer_calls.append(key)
+            return await original_recognize(self, key)
+
+        FakeRecognizer.recognize = counting_recognize
         try:
             results = {}
             with contextlib.redirect_stdout(io.StringIO()):
                 asyncio.run(shazam01d.identify_file(
                     FakeRecognizer(), asyncio.Semaphore(2), Path("song.mp3"), results))
         finally:
-            shazam01d._shazam_recognize = original_shazam_recognize
-        print(f"DEBUG: mock_recognize.await_count={mock_recognize.await_count}", file=sys.stderr)
+            FakeRecognizer.recognize = original_recognize
+        print(f"DEBUG: recognizer_calls={recognizer_calls}", file=sys.stderr)
         print(f"DEBUG: results={results}", file=sys.stderr)
-        self.assertEqual(mock_recognize.await_count, 1)
+        self.assertEqual(len(recognizer_calls), 1)
         self.assertTrue(results["song.mp3"]["success"])
 
 
