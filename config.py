@@ -201,7 +201,7 @@ SPOTIFY_BACKUP_DIR = DATA_DIR / "spotify_backups"
 # ---------------------------------------------------------------------------
 # Number of concurrent Shazam recogniser calls. 20 is aggressive but stable
 # on a residential connection; drop to 5–10 if you see HTTP 429 responses.
-SHAZAM_CONCURRENCY: int = _env_int("SHAZAM_CONCURRENCY", 20)
+SHAZAM_CONCURRENCY: int = _env_int("SHAZAM_CONCURRENCY", 10)
 
 # Retry policy for flaky network calls (Shazam, iTunes, LrcLib).
 NETWORK_RETRY_ATTEMPTS: int = _env_int("NETWORK_RETRY_ATTEMPTS", 3)

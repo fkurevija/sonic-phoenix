@@ -10,6 +10,9 @@
 #   ./scripts/run-pipeline.sh --skip-shazam    # skip acoustic fingerprinting
 #   ./scripts/run-pipeline.sh --spotify        # include Phase 6 (Spotify sync)
 #   ./scripts/run-pipeline.sh --dry-run        # print the plan without running
+#   ./scripts/run-pipeline.sh --resume         # skip already-completed stages
+#   ./scripts/run-pipeline.sh --status         # show saved stage status and exit
+#   ./scripts/run-pipeline.sh --reset          # clear saved stage status and exit
 #
 # Prerequisites:
 #   - Run preflight.sh first (or let this script do it for you).
@@ -34,6 +37,7 @@ RED='\033[0;31m'
 GREEN='\033[0;32m'
 CYAN='\033[0;36m'
 BOLD='\033[1m'
+DIM='\033[2m'
 NC='\033[0m'
 
 # ---------------------------------------------------------------------------
@@ -42,14 +46,20 @@ NC='\033[0m'
 SKIP_SHAZAM=false
 INCLUDE_SPOTIFY=false
 DRY_RUN=false
+RESUME=false
+SHOW_STATUS=false
+RESET_STATE=false
 
 for arg in "$@"; do
     case "$arg" in
         --skip-shazam) SKIP_SHAZAM=true ;;
         --spotify)     INCLUDE_SPOTIFY=true ;;
         --dry-run)     DRY_RUN=true ;;
+        --resume)      RESUME=true ;;
+        --status)      SHOW_STATUS=true ;;
+        --reset)       RESET_STATE=true ;;
         -h|--help)
-            echo "Usage: run-pipeline.sh [--skip-shazam] [--spotify] [--dry-run]"
+            echo "Usage: run-pipeline.sh [--skip-shazam] [--spotify] [--dry-run] [--resume] [--status] [--reset]"
             echo ""
             echo "  --skip-shazam   Skip Phase 1 acoustic fingerprinting (use existing results)"
             echo "  --spotify       Include Phase 6 Spotify sync after the main pipeline"
@@ -91,6 +101,20 @@ done
 if [ -z "$PYTHON" ]; then
     printf "${RED}[error]${NC} Python 3.12 not found. Run preflight.sh for details.\n"
     exit 1
+fi
+
+STATE_HELPER="$REPO_ROOT/pipeline_state.py"
+if [ ! -f "$STATE_HELPER" ]; then
+    printf "${RED}[error]${NC} Missing pipeline_state.py stage ledger.\n"
+    exit 1
+fi
+if [ "$RESET_STATE" = true ]; then
+    "$PYTHON" "$STATE_HELPER" reset
+    exit 0
+fi
+if [ "$SHOW_STATUS" = true ]; then
+    "$PYTHON" "$STATE_HELPER" show
+    exit 0
 fi
 
 # ---------------------------------------------------------------------------
@@ -139,7 +163,11 @@ echo ""
 for i in "${!STEPS[@]}"; do
     IFS='|' read -r phase script desc <<< "${STEPS[$i]}"
     step_num=$((i + 1))
-    printf "  %2d. [%-7s] %-35s %s\n" "$step_num" "$phase" "$script" "$desc"
+    if [ "$RESUME" = true ] && [ "$("$PYTHON" "$STATE_HELPER" get "$script")" = "completed" ]; then
+        printf "  %2d. [%-7s] %-35s %s ${CYAN}[skip: completed]${NC}\n" "$step_num" "$phase" "$script" "$desc"
+    else
+        printf "  %2d. [%-7s] %-35s %s\n" "$step_num" "$phase" "$script" "$desc"
+    fi
 done
 
 echo ""
@@ -164,19 +192,27 @@ for i in "${!STEPS[@]}"; do
     IFS='|' read -r phase script desc <<< "${STEPS[$i]}"
     step_num=$((i + 1))
 
+    if [ "$RESUME" = true ] && [ "$("$PYTHON" "$STATE_HELPER" get "$script")" = "completed" ]; then
+        printf "${CYAN}[%d/%d] %s — %s ${DIM}[skip: completed]${NC}\n" "$step_num" "$TOTAL" "$phase" "$script"
+        continue
+    fi
+
     printf "${CYAN}[%d/%d] %s — %s${NC}\n" "$step_num" "$TOTAL" "$phase" "$script"
     printf "       %s\n" "$desc"
     echo ""
 
     STEP_START=$(date +%s)
+    "$PYTHON" "$STATE_HELPER" mark "$script" running
 
     if ! "$PYTHON" "$REPO_ROOT/$script"; then
+        "$PYTHON" "$STATE_HELPER" mark "$script" failed
         echo ""
         printf "${RED}[FAILED] %s exited with a non-zero status.${NC}\n" "$script"
         printf "         Pipeline stopped at step %d of %d.\n" "$step_num" "$TOTAL"
-        printf "         Fix the issue and re-run. Completed steps are safe to skip.\n"
+        printf "         Fix the issue and re-run with --resume to skip completed stages.\n"
         exit 1
     fi
+    "$PYTHON" "$STATE_HELPER" mark "$script" completed
 
     STEP_END=$(date +%s)
     STEP_ELAPSED=$(( STEP_END - STEP_START ))

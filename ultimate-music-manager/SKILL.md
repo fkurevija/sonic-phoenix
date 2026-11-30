@@ -32,6 +32,8 @@ The pipeline never deletes audio files. Suspected duplicates are moved to a stag
 
 ## Quick Reference
 
+**Resume and progress:** `bash ultimate-music-manager/scripts/run-pipeline.sh --resume` skips stages already marked completed; `--status` shows the saved stage ledger; `--reset` clears it. `status.sh` also prints the ledger. Stage state lives in `<DATA_DIR>/pipeline_state.json`.
+
 **One-step setup:** from the repo root run `bash setup.sh`. It installs Python 3.12 via uv, creates `.venv`, installs dependencies, reads `.env` and creates the data directories. Activate with `source .venv/bin/activate` before running the pipeline.
 
 
@@ -267,7 +269,7 @@ All configuration lives in `config.py` and is driven by environment variables (s
 | `DUPLICATES_STAGING` | No | `<repo>/Duplicates_Staging` | Quarantine for suspected duplicates |
 | `UNIDENTIFIED_DIR` | No | `<SORTED_ROOT>/Unidentified` | Files Shazam couldn't identify |
 | `FFMPEG_BIN` | No | `<MUSIC_ROOT>/ffmpeg/bin` | Portable FFmpeg path (Windows) |
-| `SHAZAM_CONCURRENCY` | No | `20` | Parallel Shazam calls (lower if rate-limited) |
+| `SHAZAM_CONCURRENCY` | No | `10` | Parallel Shazam calls (lower if rate-limited) |
 | `ITUNES_COUNTRIES` | No | `US,GB` | Country codes for iTunes API rotation |
 | `SHAZAM_RETRY_COOLDOWN_SECONDS` | No | `3600` | Seconds before a failed Shazam lookup is retried |
 | `NETWORK_CACHE_DIR` | No | `<DATA_DIR>/network_cache` | Cache for iTunes/LrcLib/artwork responses |
@@ -316,7 +318,7 @@ Helper scripts that automate common workflows. Run from the repo root.
 | Script | Purpose |
 | ------ | ------- |
 | `ultimate-music-manager/scripts/preflight.sh` | Validates Python 3.12, venv, dependencies, `.env`, `MUSIC_ROOT`, FFmpeg. Run before first pipeline execution. |
-| `ultimate-music-manager/scripts/run-pipeline.sh` | Executes the happy-path sequence (Phases 1-5) with progress and timing. Supports `--skip-shazam`, `--spotify`, `--dry-run`. |
+| `ultimate-music-manager/scripts/run-pipeline.sh` | Executes the happy-path sequence (Phases 1-5) with progress and timing. Supports `--skip-shazam`, `--spotify`, `--dry-run`, `--resume`, `--status`, `--reset`. |
 | `ultimate-music-manager/scripts/status.sh` | Dashboard showing file counts, language breakdown, data file status, and pipeline progress. |
 
 ### Usage

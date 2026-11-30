@@ -263,3 +263,9 @@ check_phase "Phase 6" "$DATA_DIR/.spotify_token_cache" "Spotify authenticated"
 check_phase "Phase 6" "$DATA_DIR/spotify_sync_state.json" "Spotify sync"
 
 echo ""
+
+# Saved stage ledger
+if [ -f "$REPO_ROOT/pipeline_state.py" ]; then
+    echo ""
+    "$PYTHON" "$REPO_ROOT/pipeline_state.py" show
+fi
