@@ -285,6 +285,22 @@ def write_text_tags(path: Path, meta: dict) -> None:
         audio.save()
 
 
+def has_embedded_art(path: Path) -> bool:
+    """Return True when the file already has embedded cover art."""
+    suffix = path.suffix.lower()
+    try:
+        if suffix == ".mp3":
+            return bool(ID3(str(path)).getall("APIC"))
+        if suffix == ".flac":
+            return bool(FLAC(str(path)).pictures)
+        if suffix in (".m4a", ".mp4"):
+            audio = MP4(str(path))
+            return bool(audio.tags and audio.tags.get("covr"))
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
 def embed_art(path: Path, data: bytes) -> None:
     suffix = path.suffix.lower()
     if suffix == ".mp3":
@@ -368,6 +384,7 @@ def main() -> None:
     parser.add_argument("--skip-lyrics", action="store_true")
     parser.add_argument("--skip-art", action="store_true")
     parser.add_argument("--force", action="store_true", help="Reprocess files already completed")
+    parser.add_argument("--force-art", action="store_true", help="Re-embed art even if already present")
     parser.add_argument("--refresh-lidarr-index", action="store_true")
     parser.add_argument("--fixture", help="JSON fixture for offline testing")
     args = parser.parse_args()
@@ -439,6 +456,7 @@ def main() -> None:
         "scanned": len(audio_files),
         "tagged": 0,
         "art_embedded": 0,
+        "art_skipped": 0,
         "lyrics_written": 0,
         "acoustid_recovered": 0,
         "resumed": 0,
@@ -495,10 +513,13 @@ def main() -> None:
                     report["verified"] += 1
                     report["tagged"] += 1
                 if not args.skip_art:
-                    cover = fetch_cover(meta)
-                    if cover:
-                        embed_art(path, cover)
-                        report["art_embedded"] += 1
+                    if has_embedded_art(path) and not args.force_art:
+                        report["art_skipped"] += 1
+                    else:
+                        cover = fetch_cover(meta)
+                        if cover:
+                            embed_art(path, cover)
+                            report["art_embedded"] += 1
                 if not args.skip_lyrics:
                     lyr_path = path.with_suffix(".txt")
                     if not lyr_path.exists():
@@ -544,6 +565,7 @@ def main() -> None:
         f"  scanned: {report['scanned']}\n"
         f"  tagged: {report['tagged']}\n"
         f"  art embedded: {report['art_embedded']}\n"
+        f"  art skipped (already present): {report['art_skipped']}\n"
         f"  lyrics written: {report['lyrics_written']}\n"
         f"  AcoustID recovered: {report['acoustid_recovered']}\n"
         f"  resumed: {report['resumed']}\n"

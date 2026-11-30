@@ -35,6 +35,17 @@ class HelperTests(unittest.TestCase):
         )
         self.assertIsNone(eip.host_path("/downloads/song.flac"))
 
+    def test_embedded_art_detected(self):
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "song.mp3"
+            shutil.copy2(ROOT / "tests/fixtures/silence.mp3", target)
+            self.assertFalse(eip.has_embedded_art(target))
+            from mutagen.id3 import APIC, ID3
+            tags = ID3(str(target))
+            tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="", data=b"fake-jpeg"))
+            tags.save()
+            self.assertTrue(eip.has_embedded_art(target))
+
     def test_redaction(self):
         redacted = pipeline_utils._redact({"api_key": "secret", "artist": "X"})
         self.assertEqual(redacted["api_key"], "[REDACTED]")
