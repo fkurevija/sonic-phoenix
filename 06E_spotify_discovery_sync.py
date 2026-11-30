@@ -68,16 +68,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
-from pathlib import Path
-
-try:
-    from mutagen.easyid3 import EasyID3
-    from mutagen.flac import FLAC
-except ImportError:  # pragma: no cover - mutagen is a hard dependency
-    EasyID3 = None  # type: ignore[assignment]
-    FLAC = None  # type: ignore[assignment]
 
 import config
 from spotify_auth import get_current_user_id, get_spotify_client
@@ -166,58 +157,19 @@ class DiscoveryEngine:
         )
 
     # ---- inputs ----
-    def _read_artist(self, path: Path) -> str | None:
-        if not path.suffix.lower() in (".mp3", ".flac"):
-            return None
-        if path.suffix.lower() == ".mp3" and EasyID3 is not None:
-            try:
-                return (EasyID3(str(path)).get("artist") or [None])[0]
-            except Exception:  # noqa: BLE001
-                return None
-        if path.suffix.lower() == ".flac" and FLAC is not None:
-            try:
-                return (FLAC(path).get("artist") or [None])[0]
-            except Exception:  # noqa: BLE001
-                return None
-        return None
-
     def get_local_artists(self) -> dict[str, str]:
-        """Return ``{artist_lower: language}`` from tags or on-disk layout.
-
-        Supports both the legacy ``<Lang>/<Artist>/<Album>/`` tree and the
-        flatter ``<Artist>/<Album>/`` layout. Where tags exist they win;
-        folder names are the fallback for untagged files.
-        """
+        """Return ``{artist_lower: language}`` from the on-disk layout."""
         artists: dict[str, str] = {}
         if not config.SORTED_ROOT.exists():
             return artists
-
-        # 1. Tag-derived artists, authoritative when present.
-        for root, dirs, files in os.walk(config.SORTED_ROOT):
-            dirs[:] = [d for d in dirs if d not in config.SKIP_DIRNAMES]
-            rel = Path(root).relative_to(config.SORTED_ROOT)
-            language = rel.parts[0] if len(rel.parts) > 2 else "General"
-            for f in files:
-                if Path(f).suffix.lower() not in (".mp3", ".flac"):
-                    continue
-                artist = self._read_artist(Path(root) / f)
-                if artist:
-                    artists[artist.strip().lower()] = language
-
-        # 2. Folder-based fallback for untagged collections: two-level
-        #    <Lang>/<Artist>/... or flat <Artist>/<Album>/.
         for lang_dir in config.SORTED_ROOT.iterdir():
             if not lang_dir.is_dir() or lang_dir.name in config.SKIP_DIRNAMES:
                 continue
             if lang_dir.name == "Unidentified":
                 continue
-            child_dirs = [c for c in lang_dir.iterdir()
-                          if c.is_dir() and c.name not in config.SKIP_DIRNAMES]
-            if child_dirs:
-                for artist_dir in child_dirs:
-                    artists.setdefault(artist_dir.name.lower(), lang_dir.name)
-            else:
-                artists.setdefault(lang_dir.name.lower(), "General")
+            for artist_dir in lang_dir.iterdir():
+                if artist_dir.is_dir():
+                    artists[artist_dir.name.lower()] = lang_dir.name
         return artists
 
     def get_spotify_listen_list(self) -> set[str]:
@@ -353,11 +305,9 @@ class DiscoveryEngine:
             except Exception as exc:  # noqa: BLE001
                 logging.error(f"  [error] {artist_name}: {exc}")
                 self.state["processed_artists"][artist_name] = f"error: {exc}"
-            finally:
-                # Terminal states (not_found / error / no_tracks) survive a
-                # crash before the next artist, so they must be persisted here.
-                self._save_state()
-                time.sleep(0.5)
+
+            self._save_state()
+            time.sleep(0.5)
 
         logging.info("--- Discovery sync complete ---")
 

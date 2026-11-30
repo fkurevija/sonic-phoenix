@@ -126,19 +126,19 @@ def _retry_due(entry: dict) -> bool:
 
 async def _shazam_recognize(shazam, key: str):
     """Recognise one file with retry/backoff and a file-backed circuit breaker."""
-    breaker = pipeline_utils.CircuitBreaker("shazam")
+    breaker = pipeline_utils.CircuitBreaker("shazam", threshold=5, cooldown=300)
     last = None
-    for attempt in range(config.NETWORK_RETRY_ATTEMPTS):
+    for attempt in range(3):
         breaker.check()
         try:
-            out = await shazam.recognize(key)
+            out = await _shazam_recognize(shazam, key)
             breaker.success()
             return out
         except Exception as exc:  # noqa: BLE001
             breaker.failure()
             last = exc
             if attempt < 2:
-                await asyncio.sleep(min(config.NETWORK_TIMEOUT_SECONDS, 2 ** attempt))
+                await asyncio.sleep(min(30, 2 ** attempt))
     raise last
 
 
@@ -164,7 +164,7 @@ async def identify_file(
         try:
             # shazamio uploads only a short audio fingerprint, not the
             # whole file, so bandwidth cost is small even over cellular.
-            out = await _shazam_recognize(shazam, key)
+            out = await shazam.recognize(key)
 
             if "track" in out:
                 track = out["track"]
@@ -283,7 +283,7 @@ async def run_mass_identification() -> None:
         if rate > 0.10:
             current_concurrency = max(1, current_concurrency - 1)
         elif rate < 0.02:
-            current_concurrency = min(config.SHAZAM_MAX_CONCURRENCY, current_concurrency + 1)
+            current_concurrency = min(20, current_concurrency + 1)
         pipeline_utils.log_event(
             "shazam_chunk", chunk=i // chunk_size + 1, files=len(chunk),
             failures=failures, concurrency=current_concurrency,

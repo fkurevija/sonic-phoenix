@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import fcntl
 import hashlib
 import json
 import logging
@@ -10,24 +11,12 @@ import os
 import random
 import sys
 import tempfile
-import threading
 import time
 import urllib.request
 from collections import Counter
 from pathlib import Path
 
 import config
-
-try:  # POSIX
-    import fcntl
-except ImportError:  # pragma: no cover - Windows
-    fcntl = None  # type: ignore[assignment]
-try:  # Windows
-    import msvcrt
-except ImportError:  # pragma: no cover - POSIX
-    msvcrt = None  # type: ignore[assignment]
-
-_FALLBACK_LOCKS: dict[str, threading.Lock] = {}
 
 _LOG_CONFIGURED = False
 
@@ -132,54 +121,24 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
 
 @contextlib.contextmanager
 def file_lock(name: str, timeout: float = 30.0):
-    """Cross-process advisory lock for a named state file (POSIX/Windows)."""
+    """Cross-process advisory lock for a named state file."""
     lock_dir = config.DATA_DIR / "locks"
     lock_dir.mkdir(parents=True, exist_ok=True)
     path = lock_dir / f"{name}.lock"
     deadline = time.monotonic() + timeout
     with open(path, "a+", encoding="utf-8") as fh:
-        if fcntl is not None:
-            while True:
-                try:
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError(f"timed out acquiring lock: {name}")
-                    time.sleep(0.1)
+        while True:
             try:
-                yield
-            finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-        elif msvcrt is not None:
-            # Windows locks one byte; the file must be non-empty first.
-            if os.fstat(fh.fileno()).st_size == 0:
-                fh.write("0")
-                fh.flush()
-            while True:
-                try:
-                    fh.seek(0)
-                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError(f"timed out acquiring lock: {name}")
-                    time.sleep(0.1)
-            try:
-                yield
-            finally:
-                fh.seek(0)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-        else:  # no OS-level file lock: last-resort in-process guard
-            guard = _FALLBACK_LOCKS.setdefault(name, threading.Lock())
-            while not guard.acquire(blocking=False):
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"timed out acquiring lock: {name}")
                 time.sleep(0.1)
-            try:
-                yield
-            finally:
-                guard.release()
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 _REDACT_KEYS = ("key", "token", "secret", "password", "authorization")
@@ -210,10 +169,9 @@ def log_event(event: str, **fields) -> None:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def retry_with_backoff(fn, *, attempts: int | None = None, base_delay: float = 1.0,
+def retry_with_backoff(fn, *, attempts: int = 3, base_delay: float = 1.0,
                        max_delay: float = 30.0):
     """Call fn with exponential backoff + jitter on any exception."""
-    attempts = config.NETWORK_RETRY_ATTEMPTS if attempts is None else attempts
     last = None
     for attempt in range(1, max(1, attempts) + 1):
         try:
@@ -231,11 +189,10 @@ def retry_with_backoff(fn, *, attempts: int | None = None, base_delay: float = 1
 class CircuitBreaker:
     """Small file-backed circuit breaker for one external service."""
 
-    def __init__(self, name: str, threshold: int | None = None,
-                 cooldown: float | None = None):
+    def __init__(self, name: str, threshold: int = 5, cooldown: float = 300.0):
         self.name = name
-        self.threshold = config.CIRCUIT_BREAKER_THRESHOLD if threshold is None else threshold
-        self.cooldown = config.CIRCUIT_BREAKER_COOLDOWN_SECONDS if cooldown is None else cooldown
+        self.threshold = threshold
+        self.cooldown = cooldown
         self.path = config.DATA_DIR / "circuits" / f"{name}.json"
 
     def state(self) -> dict:

@@ -230,7 +230,6 @@ def organize_once(dry_run: bool = False) -> dict | None:
 
 
 def main() -> None:
-    pipeline_utils.require_confirm("02D_organize_music.py")
     parser = argparse.ArgumentParser(description="Sonic Phoenix — Phase 2D organiser")
     parser.add_argument(
         "--watch",
@@ -241,11 +240,6 @@ def main() -> None:
         "--dry",
         action="store_true",
         help="Print planned moves without touching disk.",
-    )
-    parser.add_argument(
-        "--confirm",
-        action="store_true",
-        help="Acknowledge that this stage moves files (or set SONIC_PHOENIX_CONFIRM=1).",
     )
     args = parser.parse_args()
 
