@@ -575,6 +575,8 @@ def main() -> None:
                 status="dry", tag_changes=len(tag_diff), art_needed=needs_art,
                 lyrics_needed=needs_lyrics,
             )
+            if idx % 100 == 0:
+                print(f"progress: {idx}/{len(audio_files)}")
             continue
 
         if apply:
