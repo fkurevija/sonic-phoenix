@@ -553,6 +553,23 @@ MIT License
 
 Copyright (c) 2026 Rohit Burani
 
+## Hardening summary (this fork)
+
+This is `fkurevija/sonic-phoenix`, a hardened fork of `drajb/sonic-phoenix` pushed as `main` on `fkurevija`. Changes vs. upstream:
+
+- **Removed runtime `git clone`** — SKILL.md no longer instructs agents to clone at install time.
+- **Removed environment dumping** — `preflight.sh` no longer uses `printenv`; `MUSIC_ROOT` is read explicitly.
+- **Agent-neutral hook docs** — removed `.claude/settings.json` references from `SKILL.md` and `hooks/HOOK.md`.
+- **Atomic state writes** — JSON state (`catalog.json`, `shazam_final_results.json`, `final_catalog.json`) and network caches are written via temp-file + `os.replace()`.
+- **Incremental hashing** — files are re-hashed only when `mtime_ns`/`size` changed (`hash_timestamps.json`).
+- **Logged failures** — formerly silent exceptions now log to `.data/logs/pipeline.log`.
+- **Shazam retry cooldown** — failed lookups are retried only after `SHAZAM_RETRY_COOLDOWN_SECONDS` (default 3600s).
+- **Network cache** — iTunes, LrcLib and artwork responses are cached under `.data/network_cache`.
+- **Confirm guard** — destructive scripts require `--confirm` or `SONIC_PHOENIX_CONFIRM=1`.
+- **Narrowed OAuth scopes** and Spotify token cache chmodded `0o600`.
+
+Full scanner findings and per-finding fixes are in [SECURITY.md](SECURITY.md).
+
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights

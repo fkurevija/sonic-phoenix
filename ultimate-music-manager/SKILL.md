@@ -266,6 +266,9 @@ All configuration lives in `config.py` and is driven by environment variables (s
 | `FFMPEG_BIN` | No | `<MUSIC_ROOT>/ffmpeg/bin` | Portable FFmpeg path (Windows) |
 | `SHAZAM_CONCURRENCY` | No | `20` | Parallel Shazam calls (lower if rate-limited) |
 | `ITUNES_COUNTRIES` | No | `US,GB` | Country codes for iTunes API rotation |
+| `SHAZAM_RETRY_COOLDOWN_SECONDS` | No | `3600` | Seconds before a failed Shazam lookup is retried |
+| `NETWORK_CACHE_DIR` | No | `<DATA_DIR>/network_cache` | Cache for iTunes/LrcLib/artwork responses |
+| `SONIC_PHOENIX_CONFIRM` | No | unset | Set to `1` to run destructive scripts without `--confirm` |
 | `SPOTIFY_CLIENT_ID` | Phase 6 only | — | Spotify app client ID |
 | `SPOTIFY_CLIENT_SECRET` | Phase 6 only | — | Spotify app client secret |
 | `SPOTIFY_REDIRECT_URI` | No | `http://localhost:8888/callback` | Spotify OAuth redirect |
@@ -273,6 +276,15 @@ All configuration lives in `config.py` and is driven by environment variables (s
 ## Supported Audio Formats
 
 `.mp3`, `.m4a`, `.flac`, `.wav`, `.ogg`, `.wma`, `.aac`, `.opus`
+
+## Pipeline changes (this fork)
+
+- **Atomic state writes.** `catalog.json`, `shazam_final_results.json`, `final_catalog.json` and network cache files are written to a temp file then atomically replaced, so a crash cannot corrupt state.
+- **Incremental hashing.** Repeated runs skip files whose `mtime_ns` and size haven’t changed (tracked in `hash_timestamps.json`).
+- **Logged failures.** All previously silent `except: pass` sites now log the exception with stack trace to `.data/logs/pipeline.log`.
+- **Confirm guard.** Destructive scripts (`05D_force_delete_residue.py`, `05F_final_scrub.py`, `total_scrub.py`, `absolute_zero_sort.py`) require `--confirm` or `SONIC_PHOENIX_CONFIRM=1`.
+- **Narrowed Spotify scopes** and token cache chmodded `0o600`.
+- **No runtime cloning, no environment dumping.** See [SECURITY.md](../SECURITY.md) for full scanner findings.
 
 ## Safety Guarantees
 
