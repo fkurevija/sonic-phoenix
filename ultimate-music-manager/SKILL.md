@@ -33,7 +33,9 @@ The pipeline never deletes audio files. Suspected duplicates are moved to a stag
 
 ## Quick Reference
 
-**Roadmap:** apply-in-place enrichment (Lidarr metadata primary, AcoustID fallback) and a possible thin Blissful job trigger are documented in [`ROADMAP.md`](../ROADMAP.md). Neither is implemented yet.
+**In-place mode:** `bash ultimate-music-manager/scripts/run-pipeline.sh --in-place-dry` previews Lidarr-driven retagging/art/lyrics directly on original paths; `--in-place` applies it. No Sorted tree, copies, or publish-back.
+
+**Roadmap:** the only future integration item is a thin Blissful job trigger; see [`ROADMAP.md`](../ROADMAP.md).
 
 **Resume and progress:** `bash ultimate-music-manager/scripts/run-pipeline.sh --resume` skips stages already marked completed; `--status` shows the saved stage ledger; `--reset` clears it. `status.sh` also prints the ledger. Stage state lives in `<DATA_DIR>/pipeline_state.json`.
 

@@ -20,6 +20,17 @@ The runner keeps a saved stage ledger in `<DATA_DIR>/pipeline_state.json`. If a 
 
 Set `ACOUSTID_API_KEY` in `.env` to enable an AcoustID + MusicBrainz fallback when Shazam returns no match. The `fpcalc` binary from chromaprint is required; without it, Shazam failures are left unchanged. Identification is already highly accurate on clean samples, so this is mainly for difficult or heavily degraded tracks.
 
+## In-place mode (recommended for a Lidarr-managed library)
+
+`enrich_in_place.py` retags files where they already live using Lidarr as the metadata authority, embeds cover art, and optionally writes LrcLib lyric sidecars. It does **not** create a `Sorted` tree, copy files, or move anything. AcoustID is used as a fallback for paths Lidarr cannot map.
+
+```bash
+bash ultimate-music-manager/scripts/run-pipeline.sh --in-place-dry   # preview
+bash ultimate-music-manager/scripts/run-pipeline.sh --in-place       # apply
+```
+
+Scope with `--album-id` / `--artist-id` directly on `enrich_in_place.py`, or use `--limit` for a small trial. The legacy Sorted/Shazam pipeline remains available for genuinely unknown or unmanaged files.
+
 ## Roadmap
 
 The planned next architecture is apply-in-place enrichment driven by Lidarr metadata, with AcoustID as a fallback and no `Sorted` tree or publish-back copy. See [`ROADMAP.md`](./ROADMAP.md), including the possible thin Blissful job-server trigger.

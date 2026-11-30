@@ -186,6 +186,7 @@ HASH_TIMESTAMPS = DATA_DIR / "hash_timestamps.json"
 ENRICHMENT_REPORT = DATA_DIR / "enrichment_report.json"
 ORIGIN_MAP = DATA_DIR / "origin_map.json"
 PUBLISH_REPORT = DATA_DIR / "publish_report.json"
+IN_PLACE_REPORT = DATA_DIR / "in_place_enrichment_report.json"
 ORIGIN_MAP = DATA_DIR / "origin_map.json"
 PUBLISH_REPORT = DATA_DIR / "publish_report.json"
 MISMATCH_REPORT = DATA_DIR / "mismatch_report.json"
@@ -211,6 +212,12 @@ SHAZAM_CONCURRENCY: int = _env_int("SHAZAM_CONCURRENCY", 10)
 # API key and the fpcalc binary (from chromaprint). Without a key, the
 # fallback is skipped silently and Shazam failures remain unchanged.
 ACOUSTID_API_KEY: str = os.environ.get("ACOUSTID_API_KEY", "")
+
+# Lidarr API — primary metadata source for in-place enrichment.
+LIDARR_API_URL: str = os.environ.get("LIDARR_API_URL", "http://localhost:8686/api/v1")
+LIDARR_CONFIG_PATH: str = os.environ.get(
+    "LIDARR_CONFIG_PATH", "/home/fkurevija/DockerData/torrenting/lidarr/config.xml"
+)
 
 # Retry policy for flaky network calls (Shazam, iTunes, LrcLib).
 NETWORK_RETRY_ATTEMPTS: int = _env_int("NETWORK_RETRY_ATTEMPTS", 3)

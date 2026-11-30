@@ -46,6 +46,8 @@ NC='\033[0m'
 SKIP_SHAZAM=false
 INCLUDE_SPOTIFY=false
 DRY_RUN=false
+IN_PLACE=false
+IN_PLACE_DRY=false
 FLATTEN_LANGUAGE=false
 SKIP_PUBLISH=false
 RESUME=false
@@ -57,16 +59,20 @@ for arg in "$@"; do
         --skip-shazam) SKIP_SHAZAM=true ;;
         --spotify)     INCLUDE_SPOTIFY=true ;;
         --dry-run)     DRY_RUN=true ;;
+        --in-place)    IN_PLACE=true ;;
+        --in-place-dry) IN_PLACE=true; IN_PLACE_DRY=true ;;
         --flatten-language) FLATTEN_LANGUAGE=true ;;
         --skip-publish) SKIP_PUBLISH=true ;;
         --resume)      RESUME=true ;;
         --status)      SHOW_STATUS=true ;;
         --reset)       RESET_STATE=true ;;
         -h|--help)
-            echo "Usage: run-pipeline.sh [--skip-shazam] [--spotify] [--dry-run] [--flatten-language] [--skip-publish] [--resume] [--status] [--reset]"
+            echo "Usage: run-pipeline.sh [--in-place | --in-place-dry] [--skip-shazam] [--spotify] [--dry-run] [--flatten-language] [--skip-publish] [--resume] [--status] [--reset]"
             echo ""
             echo "  --skip-shazam   Skip Phase 1 acoustic fingerprinting (use existing results)"
             echo "  --spotify       Include Phase 6 Spotify sync after the main pipeline"
+            echo "  --in-place      Enrich files in place from Lidarr metadata (no Sorted tree/copies)"
+            echo "  --in-place-dry  Preview in-place changes without writing"
             echo "  --dry-run       Print the execution plan without running anything"
             exit 0
             ;;
@@ -126,6 +132,15 @@ fi
 # ---------------------------------------------------------------------------
 STEPS=()
 
+if [ "$IN_PLACE" = true ]; then
+    # Recommended path for a Lidarr-managed library: no Sorted tree, no copies.
+    STEPS+=("Phase 7|01A_extract_metadata.py|Snapshot existing tags")
+    if [ "$IN_PLACE_DRY" = true ]; then
+        STEPS+=("Phase 7|enrich_in_place.py|Preview in-place enrichment from Lidarr|--dry")
+    else
+        STEPS+=("Phase 7|enrich_in_place.py|Enrich files in place from Lidarr metadata|--apply")
+    fi
+else
 # Phase 1 — Extraction & Identification
 STEPS+=("Phase 1|01A_extract_metadata.py|Extract ID3/FLAC tags from all audio files")
 if [ "$SKIP_SHAZAM" = false ]; then
@@ -159,6 +174,7 @@ if [ "$INCLUDE_SPOTIFY" = true ]; then
     STEPS+=("Phase 6|06D_spotify_sync_engine.py|Create a Local Library Spotify playlist")
     STEPS+=("Phase 6|06E_spotify_discovery_sync.py|Generate genre-based Essentials playlists")
 fi
+fi
 
 TOTAL=${#STEPS[@]}
 
@@ -171,7 +187,7 @@ echo "========================================"
 echo ""
 
 for i in "${!STEPS[@]}"; do
-    IFS='|' read -r phase script desc <<< "${STEPS[$i]}"
+    IFS='|' read -r phase script desc args <<< "${STEPS[$i]}"
     step_num=$((i + 1))
     if [ "$RESUME" = true ] && [ "$("$PYTHON" "$STATE_HELPER" get "$script")" = "completed" ]; then
         printf "  %2d. [%-7s] %-35s %s ${CYAN}[skip: completed]${NC}\n" "$step_num" "$phase" "$script" "$desc"
@@ -199,7 +215,7 @@ echo ""
 STARTED=$(date +%s)
 
 for i in "${!STEPS[@]}"; do
-    IFS='|' read -r phase script desc <<< "${STEPS[$i]}"
+    IFS='|' read -r phase script desc args <<< "${STEPS[$i]}"
     step_num=$((i + 1))
 
     if [ "$RESUME" = true ] && [ "$("$PYTHON" "$STATE_HELPER" get "$script")" = "completed" ]; then
@@ -214,7 +230,7 @@ for i in "${!STEPS[@]}"; do
     STEP_START=$(date +%s)
     "$PYTHON" "$STATE_HELPER" mark "$script" running
 
-    if ! "$PYTHON" "$REPO_ROOT/$script"; then
+    if ! "$PYTHON" "$REPO_ROOT/$script" $args; then
         "$PYTHON" "$STATE_HELPER" mark "$script" failed
         echo ""
         printf "${RED}[FAILED] %s exited with a non-zero status.${NC}\n" "$script"
