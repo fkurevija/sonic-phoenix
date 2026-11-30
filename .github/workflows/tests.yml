@@ -21,7 +21,7 @@ jobs:
       - name: Compile all active phase scripts
         run: bash scripts/run-tests.sh --syntax-only
 
-  unit-hardening:
+  unit-hardening-shazam:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,8 +32,50 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-      - name: Unit tests (hardening)
-        run: pytest tests/test_hardening.py -v
+      - name: Unit tests (Shazam + consolidation + publish + confirm)
+        run: pytest tests/test_hardening.py -v -k "Shazam or Consolidation or Publish or Confirm"
+
+  unit-hardening-misc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Unit tests (locking + pinning + lyrics + backups + extensions)
+        run: pytest tests/test_hardening.py -v -k "Lock or Pinning or Lyrics or Backups or Extensions"
+
+  unit-hardening-state:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Unit tests (failure + spotify + layout + durable + single + retry)
+        run: pytest tests/test_hardening.py -v -k "Failure or Spotify or Layout or Durable or Single or Retry"
+
+  unit-hardening-system:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Unit tests (repair + preflight + CI)
+        run: pytest tests/test_hardening.py -v -k "Repair or Preflight or CI"
 
   unit-enrich-in-place:
     runs-on: ubuntu-latest
