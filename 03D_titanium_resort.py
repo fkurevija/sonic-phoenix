@@ -199,6 +199,9 @@ def _match_itunes(artist: str, profile: LanguageProfile) -> str | None:
 # Main routing loop
 # ---------------------------------------------------------------------------
 def titanium_resort() -> None:
+    print("--- Phase 3D: DISABLED — language-based organisation has been removed. ---")
+    print("    Use 04J_resort_enriched.py for tag-based sorting. No files changed.")
+    return
     print("--- Phase 3D: Titanium multi-signal resort ---")
     config.require_music_root()
     config.ensure_dirs()

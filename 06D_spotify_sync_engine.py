@@ -3,7 +3,7 @@
 Sonic Phoenix — Phase 6D: Resumable local-to-Spotify playlist sync
 =============================================================================
 Status : CANONICAL — pushes the contents of ``SORTED_ROOT`` into Spotify
-         playlists, one playlist per top-level language folder.
+         a single "Local Library" playlist mirroring the sorted library.
 Run if : You have a sorted local library and want a "Local Library —
          <Language>" playlist on Spotify mirroring it.
 
@@ -214,11 +214,7 @@ class SyncEngine:
             if existing and existing.get("status") == "synced":
                 continue
 
-            try:
-                lang = file_path.relative_to(config.SORTED_ROOT).parts[0]
-            except (ValueError, IndexError):
-                lang = "Unknown"
-            playlist_name = f"Local Library — {lang}"
+            playlist_name = "Local Library"
             playlist_id = self.get_or_create_playlist(playlist_name)
 
             meta = get_track_metadata(file_path)

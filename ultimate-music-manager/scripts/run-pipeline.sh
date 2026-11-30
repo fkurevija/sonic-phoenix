@@ -21,10 +21,10 @@
 #
 # What runs (in order):
 #   Phase 1: 01A → 01D   (extract metadata, Shazam fingerprint everything)
-#   Phase 2: 02A → 02D   (SHA-256 catalog, sort into Language/Artist/Album)
-#   Phase 3: 03A → 03D   (consolidate artist folders, enforce structure)
+#   Phase 2: 02A → 02D   (SHA-256 catalog, sort into Artist/Album)
+#   Phase 3: 03A          (consolidate artist folders; use --flatten-language once for legacy trees)
 #   Phase 4: 04I          (enrich tags via iTunes, embed artwork, fetch lyrics)
-#   Phase 5: 05I          (lock the master catalog)
+#   Phase 5: 05I → 05J    (lock catalog, publish finished files back to original homes)
 #   Phase 6: 06B-06E      (Spotify sync — only with --spotify flag)
 # =============================================================================
 
@@ -46,6 +46,8 @@ NC='\033[0m'
 SKIP_SHAZAM=false
 INCLUDE_SPOTIFY=false
 DRY_RUN=false
+FLATTEN_LANGUAGE=false
+SKIP_PUBLISH=false
 RESUME=false
 SHOW_STATUS=false
 RESET_STATE=false
@@ -55,11 +57,13 @@ for arg in "$@"; do
         --skip-shazam) SKIP_SHAZAM=true ;;
         --spotify)     INCLUDE_SPOTIFY=true ;;
         --dry-run)     DRY_RUN=true ;;
+        --flatten-language) FLATTEN_LANGUAGE=true ;;
+        --skip-publish) SKIP_PUBLISH=true ;;
         --resume)      RESUME=true ;;
         --status)      SHOW_STATUS=true ;;
         --reset)       RESET_STATE=true ;;
         -h|--help)
-            echo "Usage: run-pipeline.sh [--skip-shazam] [--spotify] [--dry-run] [--resume] [--status] [--reset]"
+            echo "Usage: run-pipeline.sh [--skip-shazam] [--spotify] [--dry-run] [--flatten-language] [--skip-publish] [--resume] [--status] [--reset]"
             echo ""
             echo "  --skip-shazam   Skip Phase 1 acoustic fingerprinting (use existing results)"
             echo "  --spotify       Include Phase 6 Spotify sync after the main pipeline"
@@ -130,11 +134,13 @@ fi
 
 # Phase 2 — Cataloguing & Sorting
 STEPS+=("Phase 2|02A_catalog_music.py|Build SHA-256 hash catalog + detect duplicates")
-STEPS+=("Phase 2|02D_organize_music.py|Sort files into Language/Artist/Album hierarchy")
+STEPS+=("Phase 2|02D_organize_music.py|Sort files into Artist/Album hierarchy")
 
 # Phase 3 — Consolidation
 STEPS+=("Phase 3|03A_consolidate_by_artist.py|Merge fragmented artist folders")
-STEPS+=("Phase 3|03D_titanium_resort.py|Final structural enforcement pass")
+if [ "$FLATTEN_LANGUAGE" = true ]; then
+    STEPS+=("Phase 3|04K_flatten_language_dirs.py|One-time migration from legacy Language folders")
+fi
 
 # Phase 4 — Enrichment
 STEPS+=("Phase 4|04I_polish_and_enrich_v6.py|Enrich tags (iTunes + LrcLib lyrics + cover art)")
@@ -142,12 +148,15 @@ STEPS+=("Phase 4|04J_resort_enriched.py|Re-sort files after enrichment fills alb
 
 # Phase 5 — Finalization
 STEPS+=("Phase 5|05I_finalize_catalog.py|Lock the master catalog (final_catalog.json)")
+if [ "$SKIP_PUBLISH" = false ]; then
+    STEPS+=("Phase 5|05J_publish_to_home.py|Copy finished files back to original library homes")
+fi
 
 # Phase 6 — Spotify (optional)
 if [ "$INCLUDE_SPOTIFY" = true ]; then
     STEPS+=("Phase 6|06B_spotify_setup.py|Spotify OAuth handshake (run once)")
     STEPS+=("Phase 6|06C_spotify_backup.py|Snapshot existing Spotify playlists")
-    STEPS+=("Phase 6|06D_spotify_sync_engine.py|Create per-language Spotify playlists")
+    STEPS+=("Phase 6|06D_spotify_sync_engine.py|Create a Local Library Spotify playlist")
     STEPS+=("Phase 6|06E_spotify_discovery_sync.py|Generate genre-based Essentials playlists")
 fi
 

@@ -1,6 +1,6 @@
 ---
 name: ultimate-music-manager
-description: "Organises a messy local music library into a clean Language/Artist/Album hierarchy using acoustic fingerprinting, deduplication, metadata enrichment, and optional Spotify sync. Use when: (1) User wants to sort or clean up a folder of audio files, (2) User has untagged or badly-tagged MP3/FLAC/M4A files, (3) User wants to identify unknown songs via Shazam fingerprinting, (4) User wants to deduplicate audio files by content hash, (5) User wants to enrich metadata with iTunes artwork and LrcLib lyrics, (6) User wants to sync their local library to Spotify playlists."
+description: "Organises a messy local music library into a clean Artist/Album hierarchy using acoustic fingerprinting, deduplication, metadata enrichment, and optional Spotify sync. Use when: (1) User wants to sort or clean up a folder of audio files, (2) User has untagged or badly-tagged MP3/FLAC/M4A files, (3) User wants to identify unknown songs via Shazam fingerprinting, (4) User wants to deduplicate audio files by content hash, (5) User wants to enrich metadata with iTunes artwork and LrcLib lyrics, (6) User wants to sync their local library to Spotify playlists."
 metadata:
   openclaw:
     requires:
@@ -27,7 +27,7 @@ metadata:
 
 # Sonic Phoenix
 
-A multi-phase pipeline that transforms a disorganised local music collection into a pristine, fully-tagged library sorted by `<Language>/<Artist>/<Album>/<Artist> - <Title>.<ext>`. Works with any language — Hindi, English, Japanese, Spanish, or anything else your collection contains.
+A multi-phase pipeline that transforms a disorganised local music collection into a pristine, fully-tagged library sorted by `<Artist>/<Album>/<Artist> - <Title>.<ext>`. Works with any language — Hindi, English, Japanese, Spanish, or anything else your collection contains.
 
 The pipeline never deletes audio files. Suspected duplicates are moved to a staging folder for manual review.
 
@@ -46,7 +46,7 @@ The pipeline never deletes audio files. Suspected duplicates are moved to a stag
 | Find and remove duplicates | Run Phase 2 (SHA-256 catalog) |
 | Fix bad/missing ID3 tags | Run Phase 4 (iTunes enrichment) |
 | Sync library to Spotify | Run Phase 6 (requires Spotify app credentials) |
-| Add language classification hints | Create hint files in `config/language_hints/` |
+| Restore legacy language-layout libraries | Run `04K_flatten_language_dirs.py --dry` then without `--dry` |
 | Check current configuration | `python config.py` |
 
 ## Security notes (sanitized fork)
@@ -117,7 +117,7 @@ This prints all resolved paths and confirms `MUSIC_ROOT` exists.
 │   ├── 01D_shazam_all_files.py
 │   ├── ...
 │   └── config/
-│       └── language_hints/  # Optional language classification overrides
+│       └── (legacy language hints are no longer used)
 │           └── examples/    # Templates to copy and customise
 ├── Sorted/                  # Pipeline output (auto-created)
 │   ├── English/
@@ -126,7 +126,7 @@ This prints all resolved paths and confirms `MUSIC_ROOT` exists.
 │   │   │       └── Adele - Hello.mp3
 │   │   └── ...
 │   ├── Hindi/
-│   └── <any language langdetect finds>/
+│   └── <Artist>/
 ├── .data/                   # Machine-generated JSON artifacts (auto-created)
 │   ├── metadata_catalog.json
 │   ├── shazam_final_results.json
@@ -146,10 +146,10 @@ For a quick, effective sort of your library, run these scripts in order:
 python 01A_extract_metadata.py     # Extract ID3/FLAC tags
 python 01D_shazam_all_files.py     # Acoustic fingerprint every file via Shazam
 python 02A_catalog_music.py        # SHA-256 hash catalog + duplicate detection
-python 02D_organize_music.py         # Sort into Language/Artist/Album hierarchy
+python 02D_organize_music.py         # Sort into Artist/Album hierarchy
 python 03A_consolidate_by_artist.py --dry-run   # Preview artist folder merges
 python 03A_consolidate_by_artist.py              # Execute merges
-python 03D_titanium_resort.py      # Final structural enforcement pass
+# 03D is disabled: language-based organisation was removed
 python 04I_polish_and_enrich_v6.py # Enrich tags via iTunes + embed artwork
 python 05I_finalize_catalog.py     # Lock the master catalog
 ```
@@ -177,14 +177,14 @@ Each script is resumable — if interrupted, re-run it and it picks up where it 
 | `02A_catalog_music.py` | CANONICAL | SHA-256 hash every audio file. Writes `catalog.json` with duplicate groups. |
 | `02B_analyze_catalog.py` | UTILITY | Analyses the hash catalog and prints duplicate statistics. Read-only reporter. |
 | `02C_organize_files.py` | UTILITY | Organises files using the hash catalog and final catalog. Alternative to 02D. |
-| `02D_organize_music.py` | CANONICAL | The main sorter. Reads Shazam results and moves files into `<SORTED_ROOT>/<Language>/<Artist>/<Album>/`. |
+| `02D_organize_music.py` | CANONICAL | The main sorter. Moves files into `<SORTED_ROOT>/<Artist>/<Album>/` and records original homes in `origin_map.json`. |
 
 ### Phase 3: Consolidation and Structural Cleanup
 
 | Script | Status | Purpose |
 |--------|--------|---------|
 | `03A_consolidate_by_artist.py` | UTILITY | Merge fragmented artist folders (e.g. "Akon feat Eminem" into "Akon"). Supports `--dry-run`. |
-| `03D_titanium_resort.py` | CANONICAL | Final structural enforcer. Any file not matching `Language/Artist/Album/` gets re-sorted. |
+| `03D_titanium_resort.py` | DEPRECATED | No-op. Language-based organisation was removed. |
 | `03F_reorganize_binary.py` | UTILITY | Resolve near-duplicate files via binary comparison. |
 
 ### Phase 4: Metadata Enrichment
@@ -200,7 +200,7 @@ Each script is resumable — if interrupted, re-run it and it picks up where it 
 
 | Script | Status | Purpose |
 |--------|--------|---------|
-| `05I_finalize_catalog.py` | CANONICAL | Merges ID3 tags, Shazam results, and NLP language classification into `final_catalog.json`. This is the read-only master snapshot of the library. |
+| `05I_finalize_catalog.py` | CANONICAL | Merges ID3 tags and Shazam results into `final_catalog.json`. |
 
 Supporting utilities: `05A` (JSON repair), `05B` (sanitize results), `05C` (confidence audit), `05D` (residue purge), `05E`/`05H` (empty-folder vacuum).
 
@@ -212,7 +212,7 @@ Requires a free Spotify Developer account.
 |--------|--------|---------|
 | `06B_spotify_setup.py` | CANONICAL | OAuth handshake — run once to cache the token. |
 | `06C_spotify_backup.py` | CANONICAL | Snapshot all existing playlists before making changes. |
-| `06D_spotify_sync_engine.py` | CANONICAL | Creates per-language playlists mirroring your local library. Resumable. |
+| `06D_spotify_sync_engine.py` | CANONICAL | Creates a single "Local Library" playlist mirroring your local library. Resumable. |
 | `06E_spotify_discovery_sync.py` | CANONICAL | Cross-references local artists with Spotify listening history and generates genre-based "Essentials" playlists. |
 
 **Spotify setup:**
@@ -226,7 +226,7 @@ Requires a free Spotify Developer account.
    ```
 4. Run `python 06B_spotify_setup.py` — browser opens, approve scopes, token is cached.
 
-## Language Classification
+## Language organization removed
 
 The pipeline uses `langdetect` (NLP) to classify tracks by language automatically. No hardcoded language list — it creates whatever folders your collection needs.
 
@@ -311,7 +311,7 @@ All configuration lives in `config.py` and is driven by environment variables (s
 | `MUSIC_ROOT does not exist` | Set `MUSIC_ROOT` in `.env` to the absolute path of your music folder |
 | Tags still show junk after enrichment | Re-run `04I_polish_and_enrich_v6.py` — it's idempotent |
 | Spotify 403 on playlist creation | Add your Spotify account under "Users and Access" in the Developer Dashboard (Development Mode restriction) |
-| `langdetect` misclassifies a language | Create a hint file in `config/language_hints/` for that language |
+| Language folders from an older run | Run `04K_flatten_language_dirs.py --dry`, then without `--dry` |
 | Empty artist/album folders after sorting | Run `05E_final_cleanup.py` or `05H_final_vacuum.py` to vacuum empties |
 
 ## Scripts
@@ -322,7 +322,7 @@ Helper scripts that automate common workflows. Run from the repo root.
 | ------ | ------- |
 | `ultimate-music-manager/scripts/preflight.sh` | Validates Python 3.12, venv, dependencies, `.env`, `MUSIC_ROOT`, FFmpeg. Run before first pipeline execution. |
 | `ultimate-music-manager/scripts/run-pipeline.sh` | Executes the happy-path sequence (Phases 1-5) with progress and timing. Supports `--skip-shazam`, `--spotify`, `--dry-run`, `--resume`, `--status`, `--reset`. |
-| `ultimate-music-manager/scripts/status.sh` | Dashboard showing file counts, language breakdown, data file status, and pipeline progress. |
+| `ultimate-music-manager/scripts/status.sh` | Dashboard showing file counts, data file status, and pipeline progress. |
 
 ### Usage
 
@@ -376,12 +376,12 @@ Detailed documentation for deeper dives:
 | Document | Contents |
 | -------- | -------- |
 | `references/data-files.md` | Schema and lineage for every JSON artifact — which script writes it, which scripts read it, full data flow diagram. |
-| `references/language-hints-guide.md` | How to create language hint files, full schema, examples for Hindi/Japanese/Spanish, tips for getting classification right. |
+| `references/language-hints-guide.md` | Historical guide to the retired language-hint system. |
 
 ## Design Principles
 
 1. **Config-driven.** One `config.py` module, one `.env` file. No hardcoded paths anywhere.
-2. **Language-agnostic.** No baked-in language lists. `langdetect` + optional hint files handle any language.
+2. **No language folders.** The library is organized as Artist/Album; finished files are copied back to their original homes for media players.
 3. **Phased and incremental.** Each phase builds on the previous. You can stop after any phase and have a useful result.
 4. **Auditable.** Every move, merge, and enrichment decision is logged to JSON in `<DATA_DIR>`.
 5. **Zero-config happy path.** Clone into your music folder, create a `.env` with `MUSIC_ROOT`, and run.

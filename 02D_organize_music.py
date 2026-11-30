@@ -18,13 +18,11 @@ For every hash bucket in the catalog:
   4. Move every additional copy of that hash into ``DUPLICATES_STAGING``
      under a per-hash subfolder so you can inspect them later.
 
-Language detection
-------------------
-We feed ``<artist> <title>`` into ``langdetect`` to get an ISO 639-1 code
-and look that code up in ``02C_organize_files.LANGUAGE_CODE_TO_NAME``.
-Unknown codes fall through to a title-cased version of the raw code — so
-the pipeline is truly language-agnostic. A user with an all-Japanese
-library will get a ``Japanese/`` folder automatically.
+Layout
+------
+Files land in ``<SORTED_ROOT>/<Artist>/<Album>/<Artist> - <Title>.<ext>``.
+Language folders are no longer created. Run ``05J_publish_to_home.py`` to
+copy the finished files back to their original library homes.
 
 CLI flags
 ---------
@@ -36,7 +34,6 @@ CLI flags
 Dependencies
 ------------
 - mutagen
-- langdetect
 =============================================================================
 """
 
@@ -48,68 +45,23 @@ import shutil
 import time
 from pathlib import Path
 
-from langdetect import DetectorFactory, detect
 from mutagen import File as MutagenFile
 from mutagen.id3 import TALB, TIT2, TPE1
 
 import config
-
-# Seed langdetect's RNG so identical inputs always produce identical codes.
-# Without this, langdetect will occasionally flip-flop a borderline track
-# between two languages on successive runs.
-DetectorFactory.seed = 0
-
-# Re-use the comprehensive language map from 02C. We import lazily via
-# runtime attribute lookup because the file name starts with a digit and
-# cannot be imported via a normal ``from 02C_organize_files import ...``.
-# Instead, redeclare the subset we actually need — this keeps 02D a
-# standalone entry point.
-LANG_MAP: dict[str, str] = {
-    "af": "Afrikaans", "ar": "Arabic", "bg": "Bulgarian", "bn": "Bengali",
-    "ca": "Catalan", "cs": "Czech", "cy": "Welsh", "da": "Danish",
-    "de": "German", "el": "Greek", "en": "English", "es": "Spanish",
-    "et": "Estonian", "fa": "Persian", "fi": "Finnish", "fr": "French",
-    "gu": "Gujarati", "he": "Hebrew", "hi": "Hindi", "hr": "Croatian",
-    "hu": "Hungarian", "id": "Indonesian", "it": "Italian", "ja": "Japanese",
-    "kn": "Kannada", "ko": "Korean", "lt": "Lithuanian", "lv": "Latvian",
-    "mk": "Macedonian", "ml": "Malayalam", "mr": "Marathi", "ne": "Nepali",
-    "nl": "Dutch", "no": "Norwegian", "pa": "Punjabi", "pl": "Polish",
-    "pt": "Portuguese", "ro": "Romanian", "ru": "Russian", "sk": "Slovak",
-    "sl": "Slovenian", "so": "Somali", "sq": "Albanian", "sv": "Swedish",
-    "sw": "Swahili", "ta": "Tamil", "te": "Telugu", "th": "Thai",
-    "tl": "Tagalog", "tr": "Turkish", "uk": "Ukrainian", "ur": "Urdu",
-    "vi": "Vietnamese", "zh-cn": "Chinese", "zh-tw": "Chinese",
-}
-
-
-def detect_lang(text: str) -> str:
-    """Return a human-readable language name, defaulting to ``Unknown``."""
-    try:
-        code = detect(text)
-        return LANG_MAP.get(code, code.upper())
-    except Exception:  # noqa: BLE001 — langdetect raises ad-hoc exceptions
-        return "Unknown"
+import pipeline_utils
 
 
 def sanitize_name(name: str | None, max_length: int = 100) -> str:
-    """Windows-safe filename sanitiser.
-
-    - Substitutes every character Windows refuses with underscore.
-    - Collapses very long "Artist1, Artist2, Artist3, ..." into ``Artist1 et al``.
-    - Truncates to ``max_length`` and strips trailing spaces and periods
-      (Windows silently rejects both).
-    """
+    """Windows-safe filename sanitiser with an "et al" fallback."""
     if not name:
         return "Unknown"
-
     if "," in name and len(name) > max_length:
-        parts = [p.strip() for p in name.split(",") if p.strip()]
+        parts = [part.strip() for part in name.split(",") if part.strip()]
         if len(parts) > 1:
             name = f"{parts[0]} et al"
-
     for char in '<>:"/\\|?*':
         name = name.replace(char, "_")
-
     return name.strip()[:max_length].strip().rstrip(".") or "Unknown"
 
 
@@ -178,6 +130,7 @@ def organize_once(dry_run: bool = False) -> dict | None:
         return None
 
     hashes: dict = catalog.get("hashes", {})
+    origin_map = pipeline_utils.read_json(config.ORIGIN_MAP, {})
     stats = {
         "identified": 0,
         "unidentified": 0,
@@ -209,22 +162,19 @@ def organize_once(dry_run: bool = False) -> dict | None:
             album = sanitize_name(
                 result.get("album") or read_album(primary) or "Unknown Album", 40
             )
-            lang = detect_lang(f"{artist} {title}")
             target = (
                 config.SORTED_ROOT
-                / lang
                 / artist
                 / album
                 / f"{artist} - {title}{primary.suffix}"
             )
             stats["identified"] += 1
         else:
-            lang = detect_lang(primary.stem)
             try:
                 rel = primary.relative_to(config.MUSIC_ROOT)
-                target = config.UNIDENTIFIED_DIR / lang / rel
+                target = config.UNIDENTIFIED_DIR / rel
             except ValueError:
-                target = config.UNIDENTIFIED_DIR / lang / primary.name
+                target = config.UNIDENTIFIED_DIR / primary.name
             stats["unidentified"] += 1
 
         # ---- Move (or dry-run) --------------------------------------
@@ -250,6 +200,10 @@ def organize_once(dry_run: bool = False) -> dict | None:
             try:
                 shutil.move(str(primary), str(target))
                 tag = "[OK UNKNOWN]" if not result.get("success") else "[OK]"
+                origin_map[h] = {
+                    "original_path": str(primary),
+                    "sorted_path": str(target),
+                }
                 print(f"{tag} {target.name}", flush=True)
             except Exception as exc:  # noqa: BLE001
                 print(f"[FAIL] {primary.name}: {exc}", flush=True)
@@ -269,6 +223,7 @@ def organize_once(dry_run: bool = False) -> dict | None:
                     pass
             stats["duplicates"] += 1
 
+    pipeline_utils.atomic_write_json(config.ORIGIN_MAP, origin_map)
     return stats
 
 

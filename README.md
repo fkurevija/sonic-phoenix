@@ -6,7 +6,7 @@ This is `fkurevija/sonic-phoenix`, a hardened fork of `drajb/sonic-phoenix`. See
 
 # Sonic Phoenix
 
-A reproducible, resumable, language-agnostic pipeline for turning a chaotic folder of audio files into a clean `Language/Artist/Album/Artist - Title.ext` library with correct ID3 tags, embedded cover art, and synchronised lyrics — then optionally pushing the result into Spotify playlists and exposing it to AI agents for on-demand playlist curation.
+A reproducible, resumable, library pipeline for turning a chaotic folder of audio files into a clean `Artist/Album/Artist - Title.ext` library with correct ID3 tags, embedded cover art, and synchronised lyrics — then optionally pushing the result into Spotify playlists and exposing it to AI agents for on-demand playlist curation.
 
 The pipeline is broken into seven phases numbered `01`–`06` plus a Phase 7 AI skill. Each phase is a series of small, independent scripts that write their state to disk so you can stop, inspect, edit, and resume at any point without redoing work.
 
@@ -38,7 +38,6 @@ It installs a managed Python 3.12 via [uv](https://docs.astral.sh/uv/), creates 
 4. [Requirements](#requirements)
 5. [Install](#install)
 6. [Configure](#configure)
-7. [Optional: language hint files](#optional-language-hint-files)
 8. [Running the pipeline](#running-the-pipeline)
 9. [Phase-by-phase reference](#phase-by-phase-reference)
 10. [Utility scripts](#utility-scripts)
@@ -59,10 +58,10 @@ Raw audio files (any state of disorganisation)
 Phase 1 — Acoustic fingerprint every file via Shazam (20-way concurrent, resumable)
   │
   ▼
-Phase 2 — SHA-256 deduplication + language classification via langdetect + hint files
+Phase 2 — SHA-256 deduplication and sorting into Artist/Album
   │
   ▼
-Phase 3 — Fuzzy artist consolidation + structural enforcement into Language/Artist/Album/
+Phase 3 — Fuzzy artist consolidation
   │
   ▼
 Phase 4 — Metadata enrichment: iTunes tags, LrcLib synchronised lyrics, HD cover art
@@ -85,13 +84,12 @@ Given a pile of audio files scattered across an arbitrary folder tree — with b
 
 1. **Identify** every track by acoustic fingerprint via [ShazamIO](https://github.com/shazamio/ShazamIO), cross-validating against existing tags rather than blindly trusting them.
 2. **Deduplicate** bit-for-bit via SHA-256 (never deletes — stages duplicates for your review).
-3. **Classify** each track's language using [langdetect](https://github.com/Mimino666/langdetect) plus optional per-language hint files you control.
-4. **Organise** everything into `<SORTED_ROOT>/<Language>/<Artist>/<Album>/<Artist> - <Title>.<ext>`.
+3. **Organise** everything into `<SORTED_ROOT>/<Artist>/<Album>/<Artist> - <Title>.<ext>`.
 5. **Enrich** the library by fetching canonical metadata from the iTunes Search API, synchronised lyrics from [LrcLib](https://lrclib.net), and embedding 1000x1000 cover art.
 6. **Sync** the finalised local library up to Spotify as either a full mirror playlist or a curated set of per-genre "Essentials" playlists cross-referenced against your actual listening history.
 7. **Expose** the structured catalog to AI coding agents via a [ClawHub](https://clawhub.ai/) skill for natural-language playlist curation on demand.
 
-No part of the pipeline assumes any particular language. Drop a JSON file per language you care about into `config/language_hints/` and the pipeline routes into those buckets automatically.
+Language folders were removed. The pipeline writes Artist/Album paths and then copies finished files back to their original homes with `05J_publish_to_home.py` so media players still see them.
 
 ---
 
@@ -263,13 +261,12 @@ For a first-time run against a fresh pile of audio files, the minimum sequence t
 python 01A_extract_metadata.py
 python 01D_shazam_all_files.py       # long-running; resumable
 
-# Phase 2 — classify by language and build the hash catalog
+# Phase 2 — build the hash catalog
 python 02A_catalog_music.py
 python 02D_organize_music.py          # physically moves files into Sorted/<Lang>/<Artist>/
 
 # Phase 3 — audit and re-sort
 python 03A_consolidate_by_artist.py
-python 03D_titanium_resort.py         # requires config/language_hints/*.json
 
 # Phase 4 — enrich with tags, lyrics, cover art
 python 04I_polish_and_enrich_v6.py
@@ -373,7 +370,7 @@ Entirely optional. Skip the whole phase if you just want a clean local library.
 | ------ | ------ | ------------ |
 | [`06B_spotify_setup.py`](./06B_spotify_setup.py) | **CANONICAL** | First Phase 6 script — completes the Spotify OAuth handshake and caches the token. Run once. |
 | [`06C_spotify_backup.py`](./06C_spotify_backup.py) | **CANONICAL** | Snapshots every playlist you own into `.data/spotify_backups/`. Run before 06D/06E so you have a rollback path. |
-| [`06D_spotify_sync_engine.py`](./06D_spotify_sync_engine.py) | **CANONICAL** | Mirrors `<SORTED_ROOT>/<Lang>/` into a "Local Library -- Lang" playlist per language. Resumable. |
+| [`06D_spotify_sync_engine.py`](./06D_spotify_sync_engine.py) | **CANONICAL** | Mirrors `<SORTED_ROOT>/` into a single "Local Library" playlist. Resumable. |
 | [`06E_spotify_discovery_sync.py`](./06E_spotify_discovery_sync.py) | **CANONICAL / CROWN JEWEL** | Cross-references your local artists with your actual Spotify listening history and auto-generates per-genre "Essentials -- Lang -- Genre" playlists for the intersection. |
 
 #### Setting up Spotify
@@ -431,7 +428,7 @@ The skill lives at [`ultimate-music-manager/`](./ultimate-music-manager/) in thi
 | [`_meta.json`](./ultimate-music-manager/_meta.json) | ClawHub registry metadata (slug + version) |
 | [`scripts/preflight.sh`](./ultimate-music-manager/scripts/preflight.sh) | 7-point environment validator (Python 3.12, venv, deps, `.env`, `MUSIC_ROOT`, FFmpeg) |
 | [`scripts/run-pipeline.sh`](./ultimate-music-manager/scripts/run-pipeline.sh) | Single-command pipeline runner with `--skip-shazam`, `--spotify`, `--dry-run` flags |
-| [`scripts/status.sh`](./ultimate-music-manager/scripts/status.sh) | Dashboard: file counts, language breakdown, data file sizes, pipeline progress |
+| [`scripts/status.sh`](./ultimate-music-manager/scripts/status.sh) | Dashboard: file counts, data file sizes, pipeline progress |
 | [`hooks/safety-guard.sh`](./ultimate-music-manager/hooks/safety-guard.sh) | PreToolUse hook that intercepts destructive scripts and requires confirmation |
 | [`hooks/HOOK.md`](./ultimate-music-manager/hooks/HOOK.md) | Hook metadata (OpenClaw format) |
 | [`references/data-files.md`](./ultimate-music-manager/references/data-files.md) | Schema and lineage for every JSON artifact the pipeline produces |
@@ -495,7 +492,7 @@ All working state lives under `<DATA_DIR>` (default `<MUSIC_ROOT>/.data/`). Ever
 | `metadata_catalog.json` | `01A` | ID3 tag dump per file (pre-Shazam) |
 | `shazam_final_results.json` | `01D` | Acoustic identification for every file |
 | `shazam_hash_results.json` | `01C` | Hash-keyed Shazam cache |
-| `catalog.json` | `02A` | Master SHA-256 catalog with language classification |
+| `catalog.json` | `02A` | Master SHA-256 catalog and original-path/hash mapping |
 | `enrichment_report.json` | `04I` | Per-file enrichment status (art + lyrics booleans) |
 | `mismatch_report.json` | `04I` | Files where iTunes returned a mismatched track |
 | `final_catalog.json` | `05I` | Read-only master catalog — the single source of truth for Phase 6 and Phase 7 |
@@ -559,7 +556,7 @@ A prior script was killed mid-write. Run `python 05A_repair_json.py` to sanitize
 - **Cross-validation over blind trust.** Existing ID3 tags are not thrown away — they are cross-validated against Shazam's acoustic fingerprint. Where Shazam confirms the tags, they stay. Where it disagrees, the acoustic result wins. Where Shazam can't identify a track, the tags are sanitised and used as a fallback.
 - **Single source of truth for config.** Everything that's user-tunable is in `config.py`, which reads from environment variables (optionally via `.env`). No magic constants hidden in individual scripts.
 - **No credentials in code.** Spotify keys come from env vars only. A `grep` for client IDs across the repo returns zero hits — the only place they can possibly live is your local `.env` which is gitignored.
-- **Language-agnostic.** Zero hardcoded language names anywhere in the Python. All language knowledge is loaded at runtime from `config/language_hints/*.json`.
+- **No language layer.** Files are organized by Artist/Album and published back to original homes.
 - **Script status is documented inline.** Every `.py` file's top-of-file docstring begins with a `Status:` line (CANONICAL / HISTORICAL / UTILITY / DESTRUCTIVE UTILITY) and a `Run if:` line. You do not need to read the code to know whether to run a script.
 - **Historical scripts are preserved.** The `04A`-`04I` evolution is kept in the repo as a chronological record of every edge case the enrichment pipeline encountered. Reading them in order is the fastest way to understand the problem space.
 

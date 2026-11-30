@@ -63,6 +63,7 @@ except ImportError:
     FLAC = None  # type: ignore
 
 import config
+import pipeline_utils
 
 # Whether to actually move files. Override via CLI below.
 DRY_RUN = False
@@ -211,6 +212,7 @@ def consolidate() -> None:
     config.require_music_root()
     config.ensure_dirs()
 
+    origin_map = pipeline_utils.read_json(config.ORIGIN_MAP, {})
     log_data: list = []
     mismatch_data: list = []
     move_count = 0
@@ -219,19 +221,17 @@ def consolidate() -> None:
         print(f"[error] SORTED_ROOT does not exist: {config.SORTED_ROOT}")
         return
 
-    # Language subfolders = immediate children of SORTED_ROOT (any language).
+    # Immediate children of SORTED_ROOT are artist folders (no language layer).
     for lang_path in sorted(config.SORTED_ROOT.iterdir()):
         if not lang_path.is_dir() or lang_path.name in config.SKIP_DIRNAMES:
             continue
-        lang = lang_path.name
-        if lang == "Unidentified":
-            continue  # handled elsewhere
+        if lang_path.name == "Unidentified":
+            continue
 
-        print(f"\nScanning {lang}...")
+        print(f"\nScanning {lang_path.name}...")
         for root, _dirs, files in os.walk(lang_path):
-            current_folder = Path(root).name
-            if current_folder == lang:
-                continue  # skip the language root itself
+            if Path(root) == lang_path:
+                continue  # skip the artist root itself
 
             is_site_folder = (
                 "www." in current_folder
@@ -314,7 +314,7 @@ def consolidate() -> None:
                         continue
 
                 # --- Physical move (with sidecar .jpg/.txt) ----------
-                target_dir = lang_path / sanitize_folder_name(proposed_artist)
+                target_dir = config.SORTED_ROOT / sanitize_folder_name(proposed_artist)
                 related_files = [file]
                 for ext in (".jpg", ".txt"):
                     p_file = file_path.with_suffix(ext)
@@ -333,7 +333,11 @@ def consolidate() -> None:
                         while dst.exists():
                             dst = target_dir / f"{Path(f_move).stem} ({counter}){Path(f_move).suffix}"
                             counter += 1
+                        old_path = str(src)
                         shutil.move(src, dst)
+                        for entry in origin_map.values():
+                            if entry.get("sorted_path") == old_path:
+                                entry["sorted_path"] = str(dst)
                         print(f"  [MOVE] {src.name} → {proposed_artist}")
                         move_count += 1
                     else:
@@ -342,6 +346,8 @@ def consolidate() -> None:
 
                     action_str = "PROPOSED_MOVE" if DRY_RUN else "MOVE"
                     log_event(log_data, action_str, src, dst, rationale, confidence)
+
+    pipeline_utils.atomic_write_json(config.ORIGIN_MAP, origin_map)
 
     with open(LOG_FILE, "w", encoding="utf-8") as fh:
         json.dump(log_data, fh, indent=2)

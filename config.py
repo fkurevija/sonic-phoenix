@@ -184,6 +184,10 @@ HASH_TIMESTAMPS = DATA_DIR / "hash_timestamps.json"
 
 # Phase 4 — Enrichment caches and reports
 ENRICHMENT_REPORT = DATA_DIR / "enrichment_report.json"
+ORIGIN_MAP = DATA_DIR / "origin_map.json"
+PUBLISH_REPORT = DATA_DIR / "publish_report.json"
+ORIGIN_MAP = DATA_DIR / "origin_map.json"
+PUBLISH_REPORT = DATA_DIR / "publish_report.json"
 MISMATCH_REPORT = DATA_DIR / "mismatch_report.json"
 
 # Phase 5 — Finalised, read-only library snapshot
