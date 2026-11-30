@@ -33,7 +33,14 @@ bash ultimate-music-manager/scripts/run-pipeline.sh --in-place-dry   # preview
 bash ultimate-music-manager/scripts/run-pipeline.sh --in-place       # apply
 ```
 
-Scope with `--album-id` / `--artist-id` directly on `enrich_in_place.py`, or use `--limit` for a small trial. Lyrics are skipped by default; pass `--lyrics` to the runner or directly to `enrich_in_place.py` to fetch/write LrcLib sidecars. The legacy Sorted/Shazam pipeline remains available for genuinely unknown or unmanaged files.
+Scope with `--album-id` / `--artist-id` directly on `enrich_in_place.py`, or use `--limit` for a small trial. Lyrics are skipped by default; pass `--lyrics` to the runner or directly to `enrich_in_place.py` to fetch/write LrcLib sidecars and include `lyric_changes` in the dry-run report. The legacy Sorted/Shazam pipeline remains available for genuinely unknown or unmanaged files.
+
+Dry runs write `changes`, `art_changes`, and `lyric_changes` to `.data/in_place_enrichment_report.json`. Copy that report, remove entries you do not want, then apply only the reviewed subset:
+
+```bash
+cp /mnt/Storage/Music/.data/in_place_enrichment_report.json ~/reviewed.json
+python enrich_in_place.py --from-report ~/reviewed.json --apply
+```
 
 ## Roadmap
 

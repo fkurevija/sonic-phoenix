@@ -16,6 +16,8 @@ sys.path.insert(0, str(ROOT))
 
 import config
 import pipeline_utils
+from contextlib import ExitStack
+from mutagen.easyid3 import EasyID3
 spec = importlib.util.spec_from_file_location("eip", ROOT / "enrich_in_place.py")
 eip = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(eip)
@@ -162,6 +164,85 @@ class InPlaceTests(unittest.TestCase):
                 self.assertTrue(report["lyrics_enabled"])
                 self.assertEqual(report["lyrics_written"], 1)
             self.assertTrue(target.with_suffix(".txt").exists())
+
+
+    def test_dry_run_reports_art_and_lyrics(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            music = base / "Music"
+            music.mkdir()
+            target = music / "song.mp3"
+            shutil.copy2(ROOT / "tests/fixtures/silence.mp3", target)
+            fixture = [{"path": str(target), "artist": "Artist", "album": "Album",
+                        "title": "Title", "year": "2020", "track_number": "1",
+                        "cover_url": "https://example.invalid/cover.jpg", "source": "Lidarr"}]
+            fp = base / "fixture.json"
+            fp.write_text(json.dumps(fixture))
+            with ExitStack() as stack:
+                for cm in self._env_patches(base, music, ["enrich_in_place.py", "--fixture",
+                        str(fp), "--dry", "--lyrics"]):
+                    stack.enter_context(cm)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    eip.main()
+                report = json.loads((base / ".data/in_place_enrichment_report.json").read_text())
+            self.assertEqual(len(report["art_changes"]), 1)
+            self.assertEqual(len(report["lyric_changes"]), 1)
+            self.assertEqual(len(report["changes"]), 1)
+            self.assertFalse(report["apply"])
+
+    def test_from_report_applies_only_selected_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            music = base / "Music"
+            music.mkdir()
+            a = music / "a.mp3"
+            b = music / "b.mp3"
+            for p in (a, b):
+                shutil.copy2(ROOT / "tests/fixtures/silence.mp3", p)
+                tags = EasyID3(str(p))
+                tags["artist"] = "Wrong"
+                tags.save()
+            fixture = [
+                {"path": str(a), "artist": "Correct A", "album": "Album", "title": "A",
+                 "year": "2020", "track_number": "1", "source": "Lidarr"},
+                {"path": str(b), "artist": "Correct B", "album": "Album", "title": "B",
+                 "year": "2020", "track_number": "2", "source": "Lidarr"},
+            ]
+            fp = base / "fixture.json"
+            fp.write_text(json.dumps(fixture))
+            with ExitStack() as stack:
+                for cm in self._env_patches(base, music, ["enrich_in_place.py", "--fixture",
+                        str(fp), "--dry"]):
+                    stack.enter_context(cm)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    eip.main()
+                report = json.loads((base / ".data/in_place_enrichment_report.json").read_text())
+            self.assertEqual(len(report["changes"]), 2)
+            reviewed = dict(report)
+            reviewed["changes"] = [e for e in report["changes"] if e["path"] == str(a)]
+            reviewed["art_changes"] = []
+            reviewed["lyric_changes"] = []
+            rp = base / "reviewed.json"
+            rp.write_text(json.dumps(reviewed))
+            with ExitStack() as stack:
+                for cm in self._env_patches(base, music, ["enrich_in_place.py", "--fixture",
+                        str(fp), "--apply", "--from-report", str(rp)]):
+                    stack.enter_context(cm)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    eip.main()
+            self.assertEqual(EasyID3(str(a))["artist"], ["Correct A"])
+            self.assertEqual(EasyID3(str(b))["artist"], ["Wrong"])
+
+    @staticmethod
+    def _env_patches(base, music, argv):
+        return [
+            mock.patch.object(config, "MUSIC_ROOT", music),
+            mock.patch.object(config, "DATA_DIR", base / ".data"),
+            mock.patch.object(config, "IN_PLACE_STATE", base / ".data/state.json"),
+            mock.patch.object(config, "IN_PLACE_REPORT", base / ".data/in_place_enrichment_report.json"),
+            mock.patch.object(config, "TAG_BACKUP_DIR", base / ".data/tag_backups"),
+            mock.patch.object(sys, "argv", argv),
+        ]
 
 
 if __name__ == "__main__":

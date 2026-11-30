@@ -390,12 +390,33 @@ def main() -> None:
     parser.add_argument("--force-art", action="store_true", help="Re-embed art even if already present")
     parser.add_argument("--refresh-lidarr-index", action="store_true")
     parser.add_argument("--fixture", help="JSON fixture for offline testing")
+    parser.add_argument("--from-report",
+                        help="Apply only paths/actions selected in a reviewed dry-run report")
     args = parser.parse_args()
     apply = args.apply and not args.dry
     do_lyrics = args.lyrics and not args.skip_lyrics
 
     config.require_music_root()
     config.ensure_dirs()
+
+    review: dict | None = None
+    if args.from_report:
+        raw = json.loads(Path(args.from_report).read_text(encoding="utf-8"))
+        actions: dict[str, dict] = {}
+        for entry in raw.get("changes", []):
+            actions.setdefault(entry["path"], {})["tags"] = True
+        for entry in raw.get("art_changes", []):
+            actions.setdefault(entry["path"], {})["art"] = True
+        for entry in raw.get("lyric_changes", []):
+            actions.setdefault(entry["path"], {})["lyrics"] = True
+        review = {
+            "actions": actions,
+            "overrides": {
+                entry["path"]: entry.get("tag_changes", {})
+                for entry in raw.get("changes", [])
+            },
+        }
+        print(f"Loaded reviewed report: {len(actions)} selected file(s)")
 
     if args.fixture:
         fixture = json.loads(Path(args.fixture).read_text())
@@ -451,6 +472,9 @@ def main() -> None:
             if path.suffix.lower() in config.AUDIO_EXTENSIONS:
                 audio_files.append(path)
     audio_files.sort()
+    if review is not None:
+        selected = set(review["actions"])
+        audio_files = [p for p in audio_files if str(p) in selected]
     if args.limit:
         audio_files = audio_files[: args.limit]
 
@@ -470,6 +494,10 @@ def main() -> None:
         "skipped": 0,
         "failed": [],
         "changes": [],
+        "art_changes": [],
+        "lyric_changes": [],
+        "from_report": args.from_report or None,
+        "selected_files": len(audio_files),
     }
 
     state = load_state()
@@ -479,6 +507,7 @@ def main() -> None:
         prior = state.get(key, {})
         if (
             not args.force
+            and review is None
             and prior.get("status") == "completed"
             and prior.get("fingerprint") == fingerprint
         ):
@@ -502,36 +531,83 @@ def main() -> None:
             "date": str(meta.get("year") or ""),
             "tracknumber": str(meta.get("track_number") or ""),
         }
+        if review is not None:
+            for key, value in review["overrides"].get(str(path), {}).items():
+                if key in desired and value:
+                    desired[key] = value
+
         tag_diff = {k: v for k, v in desired.items() if v and current.get(k) != v}
-        entry = {"path": str(path), "source": meta.get("source"), "tag_changes": tag_diff}
+        needs_art = (
+            not args.skip_art
+            and bool(meta.get("cover_url"))
+            and (args.force_art or not has_embedded_art(path))
+        )
+        needs_lyrics = do_lyrics and not path.with_suffix(".txt").exists()
+        allowed = review["actions"].get(str(path), {}) if review is not None else {}
+        allow_tags = review is None or allowed.get("tags", False)
+        allow_art = review is None or allowed.get("art", False)
+        allow_lyrics = review is None or allowed.get("lyrics", False)
+
+        entry = {
+            "path": str(path),
+            "source": meta.get("source"),
+            "tag_changes": tag_diff,
+            "art_needed": needs_art,
+            "lyrics_needed": needs_lyrics,
+        }
+
+        if not apply:
+            if tag_diff:
+                print(f"[DRY] {path.name}: {tag_diff}")
+            if needs_art:
+                report["art_changes"].append({
+                    "path": str(path), "source": meta.get("source"),
+                    "album_id": meta.get("album_id"), "cover_url": meta.get("cover_url"),
+                })
+            if needs_lyrics:
+                report["lyric_changes"].append({
+                    "path": str(path), "artist": desired["artist"], "title": desired["title"],
+                })
+            if tag_diff or needs_art or needs_lyrics:
+                report["changes"].append(entry)
+            pipeline_utils.log_event(
+                "in_place_file", path=str(path), source=meta.get("source"),
+                status="dry", tag_changes=len(tag_diff), art_needed=needs_art,
+                lyrics_needed=needs_lyrics,
+            )
+            continue
 
         if apply:
             try:
                 backup = backup_tags(path, current)
                 if backup:
                     report["backups"] += 1
-                if tag_diff:
-                    write_text_tags(path, meta)
+                if tag_diff and allow_tags:
+                    write_meta = dict(meta)
+                    write_meta.update({
+                        "artist": desired["artist"], "title": desired["title"],
+                        "album": desired["album"], "year": desired["date"],
+                        "track_number": desired["tracknumber"],
+                    })
+                    write_text_tags(path, write_meta)
                     verified = read_tags(path)
                     if any(verified.get(k) != v for k, v in desired.items() if v):
                         raise RuntimeError("tag verification failed after write")
                     report["verified"] += 1
                     report["tagged"] += 1
-                if not args.skip_art:
-                    if has_embedded_art(path) and not args.force_art:
-                        report["art_skipped"] += 1
-                    else:
-                        cover = fetch_cover(meta)
-                        if cover:
-                            embed_art(path, cover)
-                            report["art_embedded"] += 1
-                if do_lyrics:
+                if needs_art and allow_art:
+                    cover = fetch_cover(meta)
+                    if cover:
+                        embed_art(path, cover)
+                        report["art_embedded"] += 1
+                elif needs_art:
+                    report["art_skipped"] += 1
+                if needs_lyrics and allow_lyrics:
                     lyr_path = path.with_suffix(".txt")
-                    if not lyr_path.exists():
-                        lyrics = fetch_lyrics(desired["artist"], desired["title"])
-                        if lyrics:
-                            lyr_path.write_text(lyrics, encoding="utf-8")
-                            report["lyrics_written"] += 1
+                    lyrics = fetch_lyrics(desired["artist"], desired["title"])
+                    if lyrics:
+                        lyr_path.write_text(lyrics, encoding="utf-8")
+                        report["lyrics_written"] += 1
                 state[key] = {
                     "status": "completed",
                     "fingerprint": file_fingerprint(path),
@@ -552,14 +628,7 @@ def main() -> None:
                     "in_place_file", path=str(path), status="failed", error=str(exc)
                 )
                 print(f"[FAIL] {path.name}: {exc}")
-        elif tag_diff:
-            print(f"[DRY] {path.name}: {tag_diff}")
-            pipeline_utils.log_event(
-                "in_place_file", path=str(path), source=meta.get("source"),
-                status="dry", tag_changes=len(tag_diff),
-            )
-
-        if tag_diff:
+        if tag_diff or needs_art or needs_lyrics:
             report["changes"].append(entry)
         if idx % 100 == 0:
             print(f"progress: {idx}/{len(audio_files)}")
@@ -570,6 +639,8 @@ def main() -> None:
         f"  scanned: {report['scanned']}\n"
         f"  tagged: {report['tagged']}\n"
         f"  art embedded: {report['art_embedded']}\n"
+        f"  planned art changes: {len(report['art_changes'])}\n"
+        f"  planned lyric changes: {len(report['lyric_changes'])}\n"
         f"  art skipped (already present): {report['art_skipped']}\n"
         f"  lyrics written: {report['lyrics_written']}\n"
         f"  AcoustID recovered: {report['acoustid_recovered']}\n"

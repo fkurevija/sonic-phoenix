@@ -37,6 +37,8 @@ The pipeline never deletes audio files. Suspected duplicates are moved to a stag
 
 **In-place mode:** `bash ultimate-music-manager/scripts/run-pipeline.sh --in-place-dry` previews Lidarr-driven retagging/art directly on original paths; `--in-place` applies it. Lyrics are opt-in via `--lyrics`. No Sorted tree, copies, or publish-back.
 
+**Review-driven apply:** dry runs report `changes`, `art_changes`, and `lyric_changes` in `.data/in_place_enrichment_report.json`. Copy/edit that report, then run `python enrich_in_place.py --from-report <reviewed.json> --apply` to touch only the selected paths/actions. Pass `--lyrics` during the dry run to include lyric plans.
+
 **Roadmap:** the only future integration item is a thin Blissful job trigger; see [`ROADMAP.md`](../ROADMAP.md).
 
 **Resume and progress:** `bash ultimate-music-manager/scripts/run-pipeline.sh --resume` skips stages already marked completed; `--status` shows the saved stage ledger; `--reset` clears it. `status.sh` also prints the ledger. Stage state lives in `<DATA_DIR>/pipeline_state.json`.
