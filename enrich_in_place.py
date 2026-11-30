@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import mutagen
 import shutil
 import time
 import urllib.parse
@@ -281,7 +282,23 @@ def write_text_tags(path: Path, meta: dict) -> None:
         if year:
             audio["\xa9day"] = [year]
         if track:
-            audio["trkn"] = [(int(track), 0)]
+            try:
+                tt = int(track)
+            except ValueError:
+                tt = None
+            if tt:
+                audio["trkn"] = [(tt, 0)]
+        audio.save()
+
+    elif suffix == ".ogg":
+        audio = mutagen.oggvorbis.OggVorbis(str(path))
+        audio["artist"] = [artist]
+        audio["title"] = [title]
+        audio["album"] = [album]
+        if year:
+            audio["date"] = [year]
+        if track:
+            audio["tracknumber"] = [track]
         audio.save()
 
 
