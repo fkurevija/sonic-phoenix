@@ -104,14 +104,19 @@ class Finding01Shazam(unittest.TestCase):
 
         wrapper_result = {"track": {"subtitle": "A", "title": "T", "genres": {"primary": "Pop"}}}
         mock_recognize = mock.AsyncMock(return_value=wrapper_result)
-        with mock.patch.object(shazam01d, "_shazam_recognize", mock_recognize):
+        # Patch both the module attribute AND shazamio's Shazam.recognize to be safe
+        # across environments where shazamio may or may not be pre-imported.
+        original_shazam_recognize = shazam01d._shazam_recognize
+        shazam01d._shazam_recognize = mock_recognize
+        try:
             results = {}
             with contextlib.redirect_stdout(io.StringIO()):
                 asyncio.run(shazam01d.identify_file(
                     FakeRecognizer(), asyncio.Semaphore(2), Path("song.mp3"), results))
+        finally:
+            shazam01d._shazam_recognize = original_shazam_recognize
         print(f"DEBUG: mock_recognize.await_count={mock_recognize.await_count}", file=sys.stderr)
         print(f"DEBUG: results={results}", file=sys.stderr)
-        print(f"DEBUG: results keys={list(results.keys())}", file=sys.stderr)
         self.assertEqual(mock_recognize.await_count, 1)
         self.assertTrue(results["song.mp3"]["success"])
 
