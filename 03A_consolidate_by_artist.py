@@ -212,7 +212,8 @@ def consolidate() -> None:
     config.require_music_root()
     config.ensure_dirs()
 
-    origin_map = pipeline_utils.read_json(config.ORIGIN_MAP, {})
+    with pipeline_utils.file_lock("origin_map"):
+        origin_map = pipeline_utils.read_json(config.ORIGIN_MAP, {})
     log_data: list = []
     mismatch_data: list = []
     move_count = 0
@@ -347,7 +348,8 @@ def consolidate() -> None:
                     action_str = "PROPOSED_MOVE" if DRY_RUN else "MOVE"
                     log_event(log_data, action_str, src, dst, rationale, confidence)
 
-    pipeline_utils.atomic_write_json(config.ORIGIN_MAP, origin_map)
+    with pipeline_utils.file_lock("origin_map"):
+        pipeline_utils.atomic_write_json(config.ORIGIN_MAP, origin_map)
 
     with open(LOG_FILE, "w", encoding="utf-8") as fh:
         json.dump(log_data, fh, indent=2)

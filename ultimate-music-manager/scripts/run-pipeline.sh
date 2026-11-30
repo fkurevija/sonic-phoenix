@@ -20,12 +20,14 @@
 #   - MUSIC_ROOT must be set.
 #
 # What runs (in order):
-#   Phase 1: 01A → 01D   (extract metadata, Shazam fingerprint everything)
-#   Phase 2: 02A → 02D   (SHA-256 catalog, sort into Artist/Album)
-#   Phase 3: 03A          (consolidate artist folders; use --flatten-language once for legacy trees)
-#   Phase 4: 04I          (enrich tags via iTunes, embed artwork, fetch lyrics)
-#   Phase 5: 05I → 05J    (lock catalog, publish finished files back to original homes)
-#   Phase 6: 06B-06E      (Spotify sync — only with --spotify flag)
+#   Default: 01A → enrich_in_place (Lidarr metadata, in-place writes, no copies)
+#   --legacy-sorted:
+#     Phase 1: 01A → 01D   (extract metadata, Shazam fingerprint everything)
+#     Phase 2: 02A → 02D   (SHA-256 catalog, sort into Artist/Album)
+#     Phase 3: 03A          (consolidate artist folders)
+#     Phase 4: 04I → 04J    (enrich tags, re-sort after album tags are filled)
+#     Phase 5: 05I → 05J    (lock catalog, publish finished files back to homes)
+#     Phase 6: 06B-06E      (Spotify sync — only with --spotify flag)
 # =============================================================================
 
 set -euo pipefail
@@ -46,7 +48,7 @@ NC='\033[0m'
 SKIP_SHAZAM=false
 INCLUDE_SPOTIFY=false
 DRY_RUN=false
-IN_PLACE=false
+IN_PLACE=true
 IN_PLACE_DRY=false
 FLATTEN_LANGUAGE=false
 SKIP_PUBLISH=false
@@ -61,17 +63,19 @@ for arg in "$@"; do
         --dry-run)     DRY_RUN=true ;;
         --in-place)    IN_PLACE=true ;;
         --in-place-dry) IN_PLACE=true; IN_PLACE_DRY=true ;;
+        --legacy-sorted|--shazam-sort) IN_PLACE=false ;;
         --flatten-language) FLATTEN_LANGUAGE=true ;;
         --skip-publish) SKIP_PUBLISH=true ;;
         --resume)      RESUME=true ;;
         --status)      SHOW_STATUS=true ;;
         --reset)       RESET_STATE=true ;;
         -h|--help)
-            echo "Usage: run-pipeline.sh [--in-place | --in-place-dry] [--skip-shazam] [--spotify] [--dry-run] [--flatten-language] [--skip-publish] [--resume] [--status] [--reset]"
+            echo "Usage: run-pipeline.sh [--in-place-dry | --legacy-sorted] [--skip-shazam] [--spotify] [--dry-run] [--flatten-language] [--skip-publish] [--resume] [--status] [--reset]"
             echo ""
             echo "  --skip-shazam   Skip Phase 1 acoustic fingerprinting (use existing results)"
             echo "  --spotify       Include Phase 6 Spotify sync after the main pipeline"
-            echo "  --in-place      Enrich files in place from Lidarr metadata (no Sorted tree/copies)"
+            echo "  (default)       Enrich files in place from Lidarr metadata (no Sorted tree/copies)"
+            echo "  --legacy-sorted Use the old Shazam/Sorted pipeline (also: --shazam-sort)"
             echo "  --in-place-dry  Preview in-place changes without writing"
             echo "  --dry-run       Print the execution plan without running anything"
             exit 0
@@ -88,6 +92,11 @@ done
 # ---------------------------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
+if [ ! -f "$REPO_ROOT/config.py" ]; then
+    # Source checkout: Python modules live at the repo root, one level above
+    # the installed-skill directory.
+    REPO_ROOT="$(dirname "$REPO_ROOT")"
+fi
 
 if [ ! -f "$REPO_ROOT/config.py" ]; then
     printf "${RED}[error]${NC} Cannot find config.py at $REPO_ROOT\n"
@@ -213,6 +222,7 @@ printf "${BOLD}Starting pipeline...${NC}\n"
 echo ""
 
 STARTED=$(date +%s)
+"$PYTHON" -c "import pipeline_utils; pipeline_utils.log_event('pipeline_start', steps=$TOTAL)"
 
 for i in "${!STEPS[@]}"; do
     IFS='|' read -r phase script desc args <<< "${STEPS[$i]}"
@@ -232,6 +242,7 @@ for i in "${!STEPS[@]}"; do
 
     if ! "$PYTHON" "$REPO_ROOT/$script" $args; then
         "$PYTHON" "$STATE_HELPER" mark "$script" failed
+        "$PYTHON" -c "import pipeline_utils; pipeline_utils.log_event('pipeline_step', stage='$script', status='failed')"
         echo ""
         printf "${RED}[FAILED] %s exited with a non-zero status.${NC}\n" "$script"
         printf "         Pipeline stopped at step %d of %d.\n" "$step_num" "$TOTAL"
@@ -239,6 +250,7 @@ for i in "${!STEPS[@]}"; do
         exit 1
     fi
     "$PYTHON" "$STATE_HELPER" mark "$script" completed
+    "$PYTHON" -c "import pipeline_utils; pipeline_utils.log_event('pipeline_step', stage='$script', status='completed')"
 
     STEP_END=$(date +%s)
     STEP_ELAPSED=$(( STEP_END - STEP_START ))
@@ -264,3 +276,5 @@ echo "  - Run: $PYTHON $REPO_ROOT/config.py   (verify paths)"
 if [ "$INCLUDE_SPOTIFY" = false ]; then
     echo "  - Optional: re-run with --spotify to sync to Spotify"
 fi
+
+"$PYTHON" -c "import pipeline_utils; pipeline_utils.log_event('pipeline_end', steps=$TOTAL)"

@@ -53,7 +53,8 @@ def main() -> None:
 
     moves: list[dict] = []
     stats = {"moved": 0, "already_ok": 0, "failed": 0, "dry": args.dry}
-    origin_map = pipeline_utils.read_json(config.ORIGIN_MAP, {})
+    with pipeline_utils.file_lock("origin_map"):
+        origin_map = pipeline_utils.read_json(config.ORIGIN_MAP, {})
 
     for root, dirs, files in os.walk(config.SORTED_ROOT):
         dirs[:] = [
@@ -113,7 +114,8 @@ def main() -> None:
     report = {"timestamp": time.time(), "stats": stats, "moves": moves}
     pipeline_utils.atomic_write_json(config.DATA_DIR / "resort_log.json", report)
     if not args.dry:
-        pipeline_utils.atomic_write_json(config.ORIGIN_MAP, origin_map)
+        with pipeline_utils.file_lock("origin_map"):
+            pipeline_utils.atomic_write_json(config.ORIGIN_MAP, origin_map)
     print(
         f"--- Phase 4J complete: moved={stats['moved']} "
         f"already_ok={stats['already_ok']} failed={stats['failed']} ---"

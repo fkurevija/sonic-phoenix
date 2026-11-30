@@ -187,6 +187,8 @@ ENRICHMENT_REPORT = DATA_DIR / "enrichment_report.json"
 ORIGIN_MAP = DATA_DIR / "origin_map.json"
 PUBLISH_REPORT = DATA_DIR / "publish_report.json"
 IN_PLACE_REPORT = DATA_DIR / "in_place_enrichment_report.json"
+IN_PLACE_STATE = DATA_DIR / "in_place_state.json"
+TAG_BACKUP_DIR = DATA_DIR / "tag_backups"
 ORIGIN_MAP = DATA_DIR / "origin_map.json"
 PUBLISH_REPORT = DATA_DIR / "publish_report.json"
 MISMATCH_REPORT = DATA_DIR / "mismatch_report.json"
@@ -215,9 +217,10 @@ ACOUSTID_API_KEY: str = os.environ.get("ACOUSTID_API_KEY", "")
 
 # Lidarr API — primary metadata source for in-place enrichment.
 LIDARR_API_URL: str = os.environ.get("LIDARR_API_URL", "http://localhost:8686/api/v1")
-LIDARR_CONFIG_PATH: str = os.environ.get(
-    "LIDARR_CONFIG_PATH", "/home/fkurevija/DockerData/torrenting/lidarr/config.xml"
-)
+# Optional host path to a Lidarr config.xml to read the API key from. Prefer
+# LIDARR_API_KEY in .env; this path must not be hardcoded in a public repo.
+LIDARR_CONFIG_PATH: str = os.environ.get("LIDARR_CONFIG_PATH", "")
+LIDARR_INDEX_TTL_SECONDS: int = _env_int("LIDARR_INDEX_TTL_SECONDS", 3600)
 
 # Retry policy for flaky network calls (Shazam, iTunes, LrcLib).
 NETWORK_RETRY_ATTEMPTS: int = _env_int("NETWORK_RETRY_ATTEMPTS", 3)

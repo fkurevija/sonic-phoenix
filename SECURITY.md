@@ -8,7 +8,7 @@ Forked from `drajb/sonic-phoenix`. The community hub scanner flagged 10 findings
 - **path_traversal** - repo root resolution uses `dirname` rather than `cd ../..`.
 - **other_agent_config_ref** - hook docs no longer reference `.claude/settings.json`.
 
-Residual risk: four destructive utility scripts (`05D_force_delete_residue.py`, `05F_final_scrub.py`, `total_scrub.py`, `absolute_zero_sort.py`) can delete files. `hooks/safety-guard.sh` warns, but does not block. Review and confirm before running them.
+Residual risk: destructive legacy utilities moved to `archive/` can delete files. `hooks/safety-guard.sh` warns, but does not block. Review and confirm before running anything from the archive.
 
 ## Hardening pass 2
 
@@ -19,3 +19,14 @@ Residual risk: four destructive utility scripts (`05D_force_delete_residue.py`, 
 - Spotify token cache is chmodded to `0o600`; OAuth scopes narrowed.
 - Destructive scripts require `--confirm` or `SONIC_PHOENIX_CONFIRM=1`.
 - Canonical scripts configure structured logging to `.data/logs/pipeline.log`.
+
+## Hardening pass 3
+
+- Default workflow is in-place enrichment (`enrich_in_place.py`); no `Sorted` tree, copies, or publish-back in the supported path.
+- Per-file state, tag backups, and read-after-write verification for in-place changes; interrupted runs resume instead of guessing.
+- Cross-process advisory locks around shared JSON state (`pipeline_state`, `origin_map`, `events`, Shazam results).
+- Structured JSONL events with key/token/secret/password redaction, plus `metrics.py` for summaries.
+- Retry/backoff and file-backed circuit breakers for Shazam, Lidarr, artwork, and lyrics calls; Shazam concurrency adapts per chunk.
+- Lidarr API keys come from `LIDARR_API_KEY` or an explicitly configured `LIDARR_CONFIG_PATH`; no host-specific secret path is embedded in the repo.
+- Automated `unittest` suite and CI syntax checks; historical scripts moved to `archive/`.
+- Set `.env` to mode `600` in `setup.sh`; never commit credentials.

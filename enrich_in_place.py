@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -51,10 +52,11 @@ def get_api_key() -> str:
     env_key = os.environ.get("LIDARR_API_KEY", "").strip()
     if env_key:
         return env_key
-    cfg = Path(config.LIDARR_CONFIG_PATH)
-    if not cfg.exists():
+    cfg = Path(config.LIDARR_CONFIG_PATH) if config.LIDARR_CONFIG_PATH else None
+    if cfg is None or not cfg.exists():
         raise SystemExit(
-            f"[error] Lidarr API key not found. Set LIDARR_API_KEY or ensure {cfg} exists."
+            "[error] Lidarr API key not found. Set LIDARR_API_KEY in .env, or set "
+            "LIDARR_CONFIG_PATH to a readable config.xml."
         )
     text = cfg.read_text(encoding="utf-8", errors="replace")
     match = re.search(r"<ApiKey>(.*?)</ApiKey>", text)
@@ -68,6 +70,65 @@ def api_get(path: str, api_key: str) -> object:
     req = urllib.request.Request(url, headers={"X-Api-Key": api_key, "User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=config.NETWORK_TIMEOUT_SECONDS) as resp:
         return json.load(resp)
+
+
+def api_get_safe(path: str, api_key: str):
+    """Retry + circuit breaker wrapper around the Lidarr API."""
+    breaker = pipeline_utils.CircuitBreaker("lidarr")
+
+    def call():
+        breaker.check()
+        try:
+            result = api_get(path, api_key)
+            breaker.success()
+            return result
+        except Exception:
+            breaker.failure()
+            raise
+
+    return pipeline_utils.retry_with_backoff(call, attempts=3, base_delay=1.0)
+
+
+def cached_api_get(path: str, api_key: str, *, force: bool = False):
+    digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:24]
+    cache = config.DATA_DIR / "lidarr_cache" / f"{digest}.json"
+    if not force and cache.exists():
+        try:
+            payload = json.loads(cache.read_text(encoding="utf-8"))
+            if time.time() - payload.get("ts", 0) < config.LIDARR_INDEX_TTL_SECONDS:
+                return payload["data"]
+        except (OSError, json.JSONDecodeError, KeyError):
+            pass
+    data = api_get_safe(path, api_key)
+    pipeline_utils.atomic_write_json(cache, {"ts": time.time(), "path": path, "data": data})
+    return data
+
+
+def file_fingerprint(path: Path) -> list[int]:
+    st = path.stat()
+    return [st.st_size, st.st_mtime_ns]
+
+
+def state_key(path: Path) -> str:
+    return hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:24]
+
+
+def load_state() -> dict:
+    with pipeline_utils.file_lock("in_place_state"):
+        return pipeline_utils.read_json(config.IN_PLACE_STATE, {})
+
+
+def save_state(state: dict) -> None:
+    with pipeline_utils.file_lock("in_place_state"):
+        pipeline_utils.atomic_write_json(config.IN_PLACE_STATE, state)
+
+
+def backup_tags(path: Path, current: dict) -> Path | None:
+    if not current:
+        return None
+    target = config.TAG_BACKUP_DIR / f"{state_key(path)}.json"
+    pipeline_utils.atomic_write_json(target, {"path": str(path), "tags": current, "ts": time.time()})
+    return target
 
 
 def host_path(lidarr_path: str) -> Path | None:
@@ -97,8 +158,8 @@ def build_lidarr_map(api_key: str, artist_id: int | None, album_id: int | None) 
     def work(album: dict) -> None:
         aid = album["id"]
         try:
-            trackfiles = api_get(f"/trackfile?albumId={aid}", api_key)
-            tracks = api_get(f"/track?albumId={aid}", api_key)
+            trackfiles = cached_api_get(f"/trackfile?albumId={aid}", api_key, force=args.refresh_lidarr_index)
+            tracks = cached_api_get(f"/track?albumId={aid}", api_key, force=args.refresh_lidarr_index)
         except Exception as exc:  # noqa: BLE001
             print(f"[warn] album {aid} metadata fetch failed: {exc}")
             return
@@ -246,7 +307,7 @@ def embed_art(path: Path, data: bytes) -> None:
         audio.save()
 
 
-def fetch_cover(meta: dict) -> bytes | None:
+def _fetch_cover_once(meta: dict) -> bytes | None:
     url = meta.get("cover_url")
     if not url:
         return None
@@ -269,7 +330,13 @@ def fetch_cover(meta: dict) -> bytes | None:
         return None
 
 
-def fetch_lyrics(artist: str, title: str) -> str | None:
+def fetch_cover(meta: dict) -> bytes | None:
+    return pipeline_utils.retry_with_backoff(
+        lambda: _fetch_cover_once(meta), attempts=2, base_delay=1.0
+    )
+
+
+def _fetch_lyrics_once(artist: str, title: str) -> str | None:
     params = urllib.parse.urlencode({"artist_name": artist, "track_name": title})
     req = urllib.request.Request(
         f"{LRCLIB_SEARCH_URL}?{params}", headers={"User-Agent": USER_AGENT}
@@ -285,6 +352,12 @@ def fetch_lyrics(artist: str, title: str) -> str | None:
     return None
 
 
+def fetch_lyrics(artist: str, title: str) -> str | None:
+    return pipeline_utils.retry_with_backoff(
+        lambda: _fetch_lyrics_once(artist, title), attempts=2, base_delay=1.0
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="Write changes (default: dry run)")
@@ -294,6 +367,8 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=0, help="Process at most N files")
     parser.add_argument("--skip-lyrics", action="store_true")
     parser.add_argument("--skip-art", action="store_true")
+    parser.add_argument("--force", action="store_true", help="Reprocess files already completed")
+    parser.add_argument("--refresh-lidarr-index", action="store_true")
     parser.add_argument("--fixture", help="JSON fixture for offline testing")
     args = parser.parse_args()
     apply = args.apply and not args.dry
@@ -310,7 +385,7 @@ def main() -> None:
     else:
         api_key = get_api_key()
         print("Fetching Lidarr album index...")
-        all_albums = api_get("/album", api_key)
+        all_albums = cached_api_get("/album", api_key, force=args.refresh_lidarr_index)
         albums = [a for a in all_albums if a.get("id") in args.album_id] if args.album_id else all_albums
         if args.artist_id:
             albums = [a for a in albums if a.get("artistId") in args.artist_id]
@@ -366,12 +441,27 @@ def main() -> None:
         "art_embedded": 0,
         "lyrics_written": 0,
         "acoustid_recovered": 0,
+        "resumed": 0,
+        "verified": 0,
+        "backups": 0,
         "skipped": 0,
         "failed": [],
         "changes": [],
     }
 
+    state = load_state()
     for idx, path in enumerate(audio_files, 1):
+        key = state_key(path)
+        fingerprint = file_fingerprint(path)
+        prior = state.get(key, {})
+        if (
+            not args.force
+            and prior.get("status") == "completed"
+            and prior.get("fingerprint") == fingerprint
+        ):
+            report["resumed"] += 1
+            continue
+
         meta = path_map.get(str(path))
         if not meta:
             meta = acoustid_lookup(path)
@@ -394,8 +484,15 @@ def main() -> None:
 
         if apply:
             try:
+                backup = backup_tags(path, current)
+                if backup:
+                    report["backups"] += 1
                 if tag_diff:
                     write_text_tags(path, meta)
+                    verified = read_tags(path)
+                    if any(verified.get(k) != v for k, v in desired.items() if v):
+                        raise RuntimeError("tag verification failed after write")
+                    report["verified"] += 1
                     report["tagged"] += 1
                 if not args.skip_art:
                     cover = fetch_cover(meta)
@@ -409,11 +506,32 @@ def main() -> None:
                         if lyrics:
                             lyr_path.write_text(lyrics, encoding="utf-8")
                             report["lyrics_written"] += 1
+                state[key] = {
+                    "status": "completed",
+                    "fingerprint": file_fingerprint(path),
+                    "source": meta.get("source"),
+                    "backup": str(backup) if backup else None,
+                    "ts": time.time(),
+                }
+                save_state(state)
+                pipeline_utils.log_event(
+                    "in_place_file", path=str(path), source=meta.get("source"),
+                    status="completed", tag_changes=len(tag_diff),
+                )
             except Exception as exc:  # noqa: BLE001
+                state[key] = {"status": "failed", "error": str(exc), "ts": time.time()}
+                save_state(state)
                 report["failed"].append({"path": str(path), "error": str(exc)})
+                pipeline_utils.log_event(
+                    "in_place_file", path=str(path), status="failed", error=str(exc)
+                )
                 print(f"[FAIL] {path.name}: {exc}")
         elif tag_diff:
             print(f"[DRY] {path.name}: {tag_diff}")
+            pipeline_utils.log_event(
+                "in_place_file", path=str(path), source=meta.get("source"),
+                status="dry", tag_changes=len(tag_diff),
+            )
 
         if tag_diff:
             report["changes"].append(entry)
@@ -428,6 +546,8 @@ def main() -> None:
         f"  art embedded: {report['art_embedded']}\n"
         f"  lyrics written: {report['lyrics_written']}\n"
         f"  AcoustID recovered: {report['acoustid_recovered']}\n"
+        f"  resumed: {report['resumed']}\n"
+        f"  verified: {report['verified']}\n"
         f"  failed: {len(report['failed'])}\n"
         f"  report: {config.IN_PLACE_REPORT}"
     )

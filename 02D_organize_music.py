@@ -130,7 +130,8 @@ def organize_once(dry_run: bool = False) -> dict | None:
         return None
 
     hashes: dict = catalog.get("hashes", {})
-    origin_map = pipeline_utils.read_json(config.ORIGIN_MAP, {})
+    with pipeline_utils.file_lock("origin_map"):
+        origin_map = pipeline_utils.read_json(config.ORIGIN_MAP, {})
     stats = {
         "identified": 0,
         "unidentified": 0,
@@ -223,7 +224,8 @@ def organize_once(dry_run: bool = False) -> dict | None:
                     pass
             stats["duplicates"] += 1
 
-    pipeline_utils.atomic_write_json(config.ORIGIN_MAP, origin_map)
+    with pipeline_utils.file_lock("origin_map"):
+        pipeline_utils.atomic_write_json(config.ORIGIN_MAP, origin_map)
     return stats
 
 

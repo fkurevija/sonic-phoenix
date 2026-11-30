@@ -33,6 +33,8 @@ The pipeline never deletes audio files. Suspected duplicates are moved to a stag
 
 ## Quick Reference
 
+**Canonical path:** default in-place enrichment; legacy/superseded scripts live in `archive/` and `--legacy-sorted` is opt-in.
+
 **In-place mode:** `bash ultimate-music-manager/scripts/run-pipeline.sh --in-place-dry` previews Lidarr-driven retagging/art/lyrics directly on original paths; `--in-place` applies it. No Sorted tree, copies, or publish-back.
 
 **Roadmap:** the only future integration item is a thin Blissful job trigger; see [`ROADMAP.md`](../ROADMAP.md).

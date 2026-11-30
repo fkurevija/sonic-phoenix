@@ -269,3 +269,9 @@ if [ -f "$REPO_ROOT/pipeline_state.py" ]; then
     echo ""
     "$PYTHON" "$REPO_ROOT/pipeline_state.py" show
 fi
+
+# Structured event metrics
+if [ -f "$REPO_ROOT/metrics.py" ]; then
+    echo ""
+    "$PYTHON" "$REPO_ROOT/metrics.py"
+fi

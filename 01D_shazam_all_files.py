@@ -124,6 +124,24 @@ def _retry_due(entry: dict) -> bool:
     return time.time() - attempted >= config.SHAZAM_RETRY_COOLDOWN_SECONDS
 
 
+async def _shazam_recognize(shazam, key: str):
+    """Recognise one file with retry/backoff and a file-backed circuit breaker."""
+    breaker = pipeline_utils.CircuitBreaker("shazam", threshold=5, cooldown=300)
+    last = None
+    for attempt in range(3):
+        breaker.check()
+        try:
+            out = await _shazam_recognize(shazam, key)
+            breaker.success()
+            return out
+        except Exception as exc:  # noqa: BLE001
+            breaker.failure()
+            last = exc
+            if attempt < 2:
+                await asyncio.sleep(min(30, 2 ** attempt))
+    raise last
+
+
 async def identify_file(
     shazam: Shazam,
     semaphore: asyncio.Semaphore,
@@ -219,7 +237,7 @@ async def run_mass_identification() -> None:
             return
 
     shazam = Shazam()
-    semaphore = asyncio.Semaphore(config.SHAZAM_CONCURRENCY)
+    current_concurrency = config.SHAZAM_CONCURRENCY
 
     # ---- Enumerate audio files under MUSIC_ROOT --------------------------
     all_files: list[Path] = []
@@ -244,22 +262,35 @@ async def run_mass_identification() -> None:
 
     print(
         f"Starting identification: {len(all_files)} files @ "
-        f"concurrency {config.SHAZAM_CONCURRENCY}"
+        f"initial concurrency {current_concurrency}"
     )
 
     # ---- Process in chunks so we get periodic state flushes --------------
     chunk_size = 100
     for i in range(0, len(all_files), chunk_size):
         chunk = all_files[i : i + chunk_size]
+        semaphore = asyncio.Semaphore(current_concurrency)
         tasks = [identify_file(shazam, semaphore, f, results) for f in chunk]
         await asyncio.gather(*tasks)
 
         # Snapshot after every chunk so a Ctrl-C between chunks loses at
         # most ``chunk_size`` files worth of lookups.
-        pipeline_utils.atomic_write_json(config.SHAZAM_RESULTS, results)
+        with pipeline_utils.file_lock("shazam_results"):
+            pipeline_utils.atomic_write_json(config.SHAZAM_RESULTS, results)
+
+        failures = sum(1 for f in chunk if not results.get(str(f), {}).get("success"))
+        rate = failures / len(chunk) if chunk else 0.0
+        if rate > 0.10:
+            current_concurrency = max(1, current_concurrency - 1)
+        elif rate < 0.02:
+            current_concurrency = min(20, current_concurrency + 1)
+        pipeline_utils.log_event(
+            "shazam_chunk", chunk=i // chunk_size + 1, files=len(chunk),
+            failures=failures, concurrency=current_concurrency,
+        )
 
         done = min(i + chunk_size, len(all_files))
-        print(f"Progress: {done}/{len(all_files)}")
+        print(f"Progress: {done}/{len(all_files)} @ concurrency {current_concurrency}")
 
     print(f"\nDone. Results → {config.SHAZAM_RESULTS}")
 

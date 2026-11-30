@@ -11,11 +11,13 @@ STATE = config.DATA_DIR / "pipeline_state.json"
 
 
 def load() -> dict:
-    return pipeline_utils.read_json(STATE, {"version": 1, "steps": {}})
+    with pipeline_utils.file_lock("pipeline_state"):
+        return pipeline_utils.read_json(STATE, {"version": 1, "steps": {}})
 
 
 def save(state: dict) -> None:
-    pipeline_utils.atomic_write_json(STATE, state)
+    with pipeline_utils.file_lock("pipeline_state"):
+        pipeline_utils.atomic_write_json(STATE, state)
 
 
 def main() -> None:

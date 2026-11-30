@@ -20,6 +20,10 @@ The runner keeps a saved stage ledger in `<DATA_DIR>/pipeline_state.json`. If a 
 
 Set `ACOUSTID_API_KEY` in `.env` to enable an AcoustID + MusicBrainz fallback when Shazam returns no match. The `fpcalc` binary from chromaprint is required; without it, Shazam failures are left unchanged. Identification is already highly accurate on clean samples, so this is mainly for difficult or heavily degraded tracks.
 
+## Canonical layout
+
+The supported path is the default in-place mode: `01A` → `enrich_in_place.py`. Legacy and superseded scripts live in [`archive/`](./archive/) for reference only. Use `--legacy-sorted` only when working with files Lidarr does not manage.
+
 ## In-place mode (recommended for a Lidarr-managed library)
 
 `enrich_in_place.py` retags files where they already live using Lidarr as the metadata authority, embeds cover art, and optionally writes LrcLib lyric sidecars. It does **not** create a `Sorted` tree, copy files, or move anything. AcoustID is used as a fallback for paths Lidarr cannot map.

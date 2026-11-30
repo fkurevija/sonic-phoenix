@@ -51,4 +51,9 @@ for path in (config.DATA_DIR, config.SORTED_ROOT, config.DUPLICATES_STAGING, con
     print("OK", path)
 PY
 
+if [ -f "$ROOT/.env" ]; then
+  chmod 600 "$ROOT/.env"
+  echo "==> Secured .env permissions (600)"
+fi
+
 echo "Setup complete. Activate with: source $ROOT/.venv/bin/activate"
