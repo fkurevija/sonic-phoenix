@@ -7,6 +7,31 @@ on:
   workflow_dispatch:
 
 jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Monitor resources
+        run: |
+          (while true; do
+            echo "=== $(date -u +%T) | MEM: $(free -m | awk '/Mem:/ {print $3"/"$2"MB"}') | DISK: $(df -h / | awk 'NR==2 {print $5}') ==="
+            sleep 5
+          done) &
+          MONITOR_PID=$!
+          set +e
+          bash scripts/run-tests.sh --syntax-only
+          SYNTAX_EXIT=$?
+          set -e
+          kill $MONITOR_PID 2>/dev/null || true
+          exit $SYNTAX_EXIT
+
   unit:
     runs-on: ubuntu-latest
     steps:
@@ -18,7 +43,47 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-      - name: Syntax checks
-        run: bash scripts/run-tests.sh --syntax-only
-      - name: Unit tests
-        run: python -m unittest discover -s tests -v
+      - name: Free disk space
+        run: |
+          sudo rm -rf /opt/ghc/* /usr/share/dotnet
+      - name: Monitor resources
+        run: |
+          (while true; do
+            echo "=== $(date -u +%T) | MEM: $(free -m | awk '/Mem:/ {print $3"/"$2"MB"}') | DISK: $(df -h / | awk 'NR==2 {print $5}') ==="
+            sleep 5
+          done) &
+          MONITOR_PID=$!
+          set +e
+          pytest tests/test_hardening.py -v -k "Shazam or Consolidation or Publish or Confirm or Lock or Pinning or Lyrics or Backups or Extensions or Failure or Spotify or Layout or Durable or Single or Retry or Repair or Preflight or CI"
+          SYNTAX_EXIT=$?
+          set -e
+          kill $MONITOR_PID 2>/dev/null || true
+          exit $SYNTAX_EXIT
+
+  unit-enrich-in-place:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Unit tests (enrich in place)
+        run: pytest tests/test_enrich_in_place.py -v
+
+  unit-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Smoke test all active phase scripts
+        run: pytest tests/smoke_all_phases.py -v

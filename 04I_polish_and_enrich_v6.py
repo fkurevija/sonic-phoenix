@@ -316,7 +316,11 @@ def fetch_lyrics(artist: str, title: str) -> str | None:
 # File mutation
 # ---------------------------------------------------------------------------
 def rename_file(file_path: Path, official_title: str) -> Path:
-    """Rename to ``<official title>.<ext>`` with collision suffixes."""
+    """Rename to ``<official title>.<ext>`` with collision suffixes.
+
+    Also updates the origin map so that the ``sorted_path`` reference stays
+    accurate after the move (see Finding 07).
+    """
     try:
         clean_title = "".join(
             c for c in official_title if c.isalnum() or c in (" ", "-", "_")
@@ -332,6 +336,19 @@ def rename_file(file_path: Path, official_title: str) -> Path:
             new_path = file_path.parent / f"{clean_title} ({counter}){file_path.suffix}"
             counter += 1
         os.rename(file_path, new_path)
+
+        # Keep the origin map's sorted_path pointing at the new location.
+        try:
+            origin_map = pipeline_utils.read_json(config.ORIGIN_MAP, {})
+            changed = False
+            for entry in origin_map.values():
+                if entry.get("sorted_path") == str(file_path):
+                    entry["sorted_path"] = str(new_path)
+                    changed = True
+            if changed:
+                pipeline_utils.atomic_write_json(config.ORIGIN_MAP, origin_map)
+        except Exception:
+            pass  # origin map is advisory; never fail the rename on map errors
         return new_path
     except OSError:
         return file_path
@@ -464,9 +481,9 @@ def polish_and_enrich() -> None:
                 except OSError as exc:
                     print(f"  [ART] {exc}")
 
-        # 4. Lyrics
+        # 4. Lyrics — opt-in via config.lyrics_enabled() (default off).
         lyr_path = curr_file.with_suffix(".txt")
-        if not lyr_path.exists():
+        if not lyr_path.exists() and config.lyrics_enabled():
             lyrics = fetch_lyrics(meta["artist"], meta["title"])
             if lyrics:
                 try:

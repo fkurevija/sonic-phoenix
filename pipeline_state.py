@@ -4,20 +4,29 @@ from __future__ import annotations
 import datetime
 import sys
 
+from pathlib import Path
+
 import config
 import pipeline_utils
 
-STATE = config.DATA_DIR / "pipeline_state.json"
+def state_path() -> Path:
+    """Path of the stage ledger for the current run.
+
+    Resolves ``config.DATA_DIR`` at call time so that ``state`` is always
+    written under the active (possibly mocked) data directory instead of the
+    path captured at import time.
+    """
+    return config.DATA_DIR / "pipeline_state.json"
 
 
 def load() -> dict:
     with pipeline_utils.file_lock("pipeline_state"):
-        return pipeline_utils.read_json(STATE, {"version": 1, "steps": {}})
+        return pipeline_utils.read_json(state_path(), {"version": 1, "steps": {}})
 
 
 def save(state: dict) -> None:
     with pipeline_utils.file_lock("pipeline_state"):
-        pipeline_utils.atomic_write_json(STATE, state)
+        pipeline_utils.atomic_write_json(state_path(), state)
 
 
 def main() -> None:
@@ -28,7 +37,7 @@ def main() -> None:
 
     if cmd == "reset":
         save({"version": 1, "steps": {}})
-        print("Stage ledger cleared:", STATE)
+        print("Stage ledger cleared:", state_path())
     elif cmd == "get":
         key = sys.argv[2]
         print(steps.get(key, {}).get("status", "pending"))
@@ -43,7 +52,7 @@ def main() -> None:
             entry["finished_at"] = now
         save(state)
     elif cmd == "show":
-        print("Saved pipeline stages:", STATE)
+        print("Saved pipeline stages:", state_path())
         if not steps:
             print("  (no stages recorded)")
         for key, entry in steps.items():
