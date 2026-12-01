@@ -82,7 +82,7 @@ jobs:
           done) &
           MONITOR_PID=$!
           set +e
-          pytest tests/test_hardening.py -v -k "Publish or Confirm" --max-workers=2
+          pytest tests/test_hardening.py -v -k "Publish or Confirm"
           SYNTAX_EXIT=$?
           set -e
           kill $MONITOR_PID 2>/dev/null || true
@@ -110,7 +110,7 @@ jobs:
           done) &
           MONITOR_PID=$!
           set +e
-          pytest tests/test_hardening.py -v -k "Lock or Pinning or Lyrics or Backups or Extensions" --max-workers=2
+          pytest tests/test_hardening.py -v -k "Lock or Pinning or Lyrics or Backups or Extensions"
           SYNTAX_EXIT=$?
           set -e
           kill $MONITOR_PID 2>/dev/null || true
@@ -138,7 +138,7 @@ jobs:
           done) &
           MONITOR_PID=$!
           set +e
-          pytest tests/test_hardening.py -v -k "Failure or Spotify or Layout or Durable or Single or Retry" --max-workers=2
+          pytest tests/test_hardening.py -v -k "Failure or Spotify or Layout or Durable or Single or Retry"
           SYNTAX_EXIT=$?
           set -e
           kill $MONITOR_PID 2>/dev/null || true
@@ -166,7 +166,7 @@ jobs:
           done) &
           MONITOR_PID=$!
           set +e
-          pytest tests/test_hardening.py -v -k "Repair or Preflight or CI" --max-workers=2
+          pytest tests/test_hardening.py -v -k "Repair or Preflight or CI"
           SYNTAX_EXIT=$?
           set -e
           kill $MONITOR_PID 2>/dev/null || true
