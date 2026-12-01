@@ -32,7 +32,7 @@ The pipeline never deletes audio files. Suspected duplicates are moved to a stag
 
 ## Quick Reference
 
-**Resume and progress:** `bash ultimate-music-manager/scripts/run-pipeline.sh --resume` skips stages already marked completed; `--status` shows the saved stage ledger; `--reset` clears it. `status.sh` also prints the ledger. Stage state lives in `<DATA_DIR>/pipeline_state.json`.
+**Resume and progress:** `python pipeline_state.py show` inspects the saved stage ledger; `--reset` clears it. `status.sh` also prints the ledger. Stage state lives in `<STATE_DIR>/pipeline_state.json`.
 
 **One-step setup:** from the repo root run `bash setup.sh`. It installs Python 3.12 via uv, creates `.venv`, installs dependencies, reads `.env` and creates the data directories. Activate with `source .venv/bin/activate` before running the pipeline.
 
@@ -318,7 +318,7 @@ Helper scripts that automate common workflows. Run from the repo root.
 | Script | Purpose |
 | ------ | ------- |
 | `ultimate-music-manager/scripts/preflight.sh` | Validates Python 3.12, venv, dependencies, `.env`, `MUSIC_ROOT`, FFmpeg. Run before first pipeline execution. |
-| `ultimate-music-manager/scripts/run-pipeline.sh` | Executes the happy-path sequence (Phases 1-5) with progress and timing. Supports `--skip-shazam`, `--spotify`, `--dry-run`, `--resume`, `--status`, `--reset`. |
+| `enrich_in_place.py` | Canonical in-place apply: Lidarr metadata, tag/art/lyric writes, dry-run by default, `--apply` to write. |
 | `ultimate-music-manager/scripts/status.sh` | Dashboard showing file counts, language breakdown, data file status, and pipeline progress. |
 
 ### Usage
@@ -328,15 +328,13 @@ Helper scripts that automate common workflows. Run from the repo root.
 bash ultimate-music-manager/scripts/preflight.sh
 
 # Preview what the pipeline will do
-bash ultimate-music-manager/scripts/run-pipeline.sh --dry-run
+python enrich_in_place.py --dry
 
 # Run the full pipeline
-bash ultimate-music-manager/scripts/run-pipeline.sh
-
-# Run including Spotify sync
-bash ultimate-music-manager/scripts/run-pipeline.sh --spotify
+python enrich_in_place.py --apply
 
 # Check pipeline status at any time
+python pipeline_state.py show
 bash ultimate-music-manager/scripts/status.sh
 ```
 
