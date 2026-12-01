@@ -7,8 +7,11 @@ try:
     import fcntl
 except ImportError:
     # Windows has no fcntl/flock; fall back to msvcrt.locking below.
-    import msvcrt  # noqa: F401
     fcntl = None
+try:
+    import msvcrt  # may not exist on Linux — set to None if unavailable
+except ImportError:
+    msvcrt = None
 import hashlib
 import json
 import logging
