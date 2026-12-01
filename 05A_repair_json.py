@@ -100,6 +100,11 @@ def main() -> None:
             "config.SHAZAM_HASH_RESULTS."
         ),
     )
+    parser.add_argument(
+        "--confirm",
+        action="store_true",
+        help="Confirm this destructive run.",
+    )
     args = parser.parse_args()
     repair_json(args.path)
 

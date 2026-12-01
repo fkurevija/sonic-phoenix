@@ -274,7 +274,7 @@ and which genre playlists have been created.
 
 ---
 
-### `spotify_backups/`
+### `.state/spotify_backups/`
 
 | Field | Value |
 | ----- | ----- |

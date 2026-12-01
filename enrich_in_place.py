@@ -360,7 +360,8 @@ def embed_art(path: Path, data: bytes) -> None:
         pic.desc = "cover"
         pic.data = data
         audio = FLAC(str(path))
-        audio.pictures = [pic]
+        audio.clear_pictures()
+        audio.add_picture(pic)
         audio.save()
     elif suffix in (".m4a", ".mp4"):
         audio = MP4(str(path))
@@ -393,7 +394,7 @@ def _fetch_cover_once(meta: dict) -> bytes | None:
 
 def fetch_cover(meta: dict) -> bytes | None:
     return pipeline_utils.retry_with_backoff(
-        lambda: _fetch_cover_once(meta), attempts=2, base_delay=1.0
+        lambda: _fetch_cover_once(meta), attempts=1, base_delay=1.0
     )
 
 
@@ -513,19 +514,19 @@ def main() -> None:
                     }
             print(f"Lidarr track map: {len(path_map)} file(s)")
 
+    scoped_paths = set(path_map) if args.album_id or args.artist_id else None
     audio_files: list[Path] = []
     for root, dirs, files in os.walk(config.MUSIC_ROOT):
         dirs[:] = [d for d in dirs if d not in config.SKIP_DIRNAMES]
         for name in files:
             path = Path(root) / name
             suffix = path.suffix.lower()
-            if suffix in config.AUDIO_EXTENSIONS:
-                audio_files.append(path)
+            if suffix not in config.AUDIO_EXTENSIONS:
+                continue
+            if scoped_paths is not None and str(path) not in scoped_paths:
+                continue
+            audio_files.append(path)
 
-    # Untaggable extensions (wma, ogg, opus, aac) are not readable, so skip
-    # them explicitly rather than attempting a tag read that would fail.
-    untaggable = [p for p in audio_files if p.suffix.lower() not in config.TAGGABLE_EXTENSIONS]
-    audio_files = [p for p in audio_files if p.suffix.lower() in config.TAGGABLE_EXTENSIONS]
     audio_files.sort()
     if review is not None:
         selected = set(review["actions"])
@@ -547,7 +548,7 @@ def main() -> None:
         "verified": 0,
         "backups": 0,
         "skipped": 0,
-        "untaggable_skipped": len(untaggable),
+        "untaggable_skipped": 0,
         "failed": [],
         "changes": [],
         "art_changes": [],
@@ -571,6 +572,10 @@ def main() -> None:
             report["resumed"] += 1
             continue
 
+        suffix = path.suffix.lower()
+        if suffix not in config.TAGGABLE_EXTENSIONS:
+            report["untaggable_skipped"] += 1
+            continue
         meta = path_map.get(str(path))
         if not meta:
             meta = acoustid_lookup(path)
@@ -606,7 +611,10 @@ def main() -> None:
             and bool(meta.get("cover_url"))
             and (args.force_art or not has_embedded_art(path))
         )
-        needs_lyrics = do_lyrics and not path.with_suffix(".txt").exists()
+        needs_lyrics = do_lyrics and not (
+            path.with_suffix(".txt").exists()
+            or path.with_suffix(".lrc").exists()
+        )
         allowed = review["actions"].get(str(path), {}) if review is not None else {}
         allow_tags = review is None or allowed.get("tags", False)
         allow_art = review is None or allowed.get("art", False)
@@ -657,7 +665,6 @@ def main() -> None:
                             reviewed_entry = candidate
                             break
                     if reviewed_entry is not None:
-                        reviewed_cover = None
                         for field in ("artist", "title", "cover_url"):
                             reviewed_value = reviewed_entry.get(field)
                             if reviewed_value is not None:
@@ -669,10 +676,11 @@ def main() -> None:
                                     f"review divergence on {field}: "
                                     f"{reviewed_value!r} != {meta.get(field)!r}"
                                 )
-                        reviewed_cover = reviewed_entry.get("cover_url")
-                backup = backup_tags(path, current)
-                if backup:
-                    report["backups"] += 1
+                # Only back up tags we are actually about to write.
+                if tag_diff and allow_tags:
+                    backup = backup_tags(path, current)
+                    if backup:
+                        report["backups"] += 1
                 if tag_diff and allow_tags:
                     write_meta = dict(meta)
                     write_meta.update({
@@ -683,7 +691,7 @@ def main() -> None:
                     tag_write_attempted = True
                     write_text_tags(path, write_meta)
                     verified = read_tags(path)
-                    if any(verified.get(k) != v for k, v in desired.items() if v):
+                    if any(verified.get(k) != v for k, v in tag_diff.items() if v):
                         raise RuntimeError("tag verification failed after write")
                     report["verified"] += 1
                     report["tagged"] += 1

@@ -241,6 +241,11 @@ def main() -> None:
         action="store_true",
         help="Print planned moves without touching disk.",
     )
+    parser.add_argument(
+        "--confirm",
+        action="store_true",
+        help="Confirm this destructive run.",
+    )
     args = parser.parse_args()
     pipeline_utils.require_confirm(__file__)
 
