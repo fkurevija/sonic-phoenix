@@ -12,7 +12,7 @@ The pipeline is broken into seven phases numbered `01`–`06` plus a Phase 7 AI 
 
 ## Resumable stages and progress
 
-The runner keeps a saved stage ledger in `<DATA_DIR>/pipeline_state.json`. If a run is interrupted, re-run with `bash ultimate-music-manager/scripts/run-pipeline.sh --resume` to skip stages already marked completed. Use `--status` to inspect the ledger, `--reset` to clear it, and `status.sh` to see both stage status and data-file progress. The default `SHAZAM_CONCURRENCY` is 10 to reduce rate-limit risk.
+The runner keeps a saved stage ledger in `<STATE_DIR>/pipeline_state.json`. If a run is interrupted, re-run `python enrich_in_place.py --apply` to continue; use `python pipeline_state.py show` to inspect the ledger, `--reset` to clear it, and `bash ultimate-music-manager/scripts/status.sh` to see stage status and data-file progress. The default `SHAZAM_CONCURRENCY` is 10 to reduce rate-limit risk.
 
 ## Identification fallback
 
@@ -27,11 +27,11 @@ The supported path is the default in-place mode: `01A` → `enrich_in_place.py`.
 `enrich_in_place.py` retags files where they already live using Lidarr as the metadata authority, embeds cover art, and optionally writes LrcLib lyric sidecars. It does **not** create a `Sorted` tree, copy files, or move anything. AcoustID is used as a fallback for paths Lidarr cannot map.
 
 ```bash
-bash ultimate-music-manager/scripts/run-pipeline.sh --in-place-dry   # preview
-bash ultimate-music-manager/scripts/run-pipeline.sh --in-place       # apply
+python enrich_in_place.py --dry   # preview
+python enrich_in_place.py --apply # apply
 ```
 
-Scope with `--album-id` / `--artist-id` directly on `enrich_in_place.py`, or use `--limit` for a small trial. Lyrics are skipped by default; pass `--lyrics` to the runner or directly to `enrich_in_place.py` to fetch/write LrcLib sidecars and include `lyric_changes` in the dry-run report. The legacy Sorted/Shazam pipeline remains available for genuinely unknown or unmanaged files.
+Scope with `--album-id` / `--artist-id` directly on `enrich_in_place.py`, or use `--limit` for a small trial. Lyrics are skipped by default; pass `--lyrics` to `enrich_in_place.py` to fetch/write LrcLib sidecars and include `lyric_changes` in the dry-run report. The legacy Sorted/Shazam pipeline remains available for genuinely unknown or unmanaged files.
 
 Dry runs write `changes`, `art_changes`, and `lyric_changes` to `.data/in_place_enrichment_report.json`. Copy that report, remove entries you do not want, then apply only the reviewed subset:
 
@@ -394,7 +394,7 @@ Entirely optional. Skip the whole phase if you just want a clean local library.
 | Script | Status | What it does |
 | ------ | ------ | ------------ |
 | [`06B_spotify_setup.py`](./06B_spotify_setup.py) | **CANONICAL** | First Phase 6 script — completes the Spotify OAuth handshake and caches the token. Run once. |
-| [`06C_spotify_backup.py`](./06C_spotify_backup.py) | **CANONICAL** | Snapshots every playlist you own into `.data/spotify_backups/`. Run before 06D/06E so you have a rollback path. |
+| [`06C_spotify_backup.py`](./06C_spotify_backup.py) | **CANONICAL** | Snapshots every playlist you own into `.state/spotify_backups/`. Run before 06D/06E so you have a rollback path. |
 | [`06D_spotify_sync_engine.py`](./06D_spotify_sync_engine.py) | **CANONICAL** | Mirrors `<SORTED_ROOT>/` into a single "Local Library" playlist. Resumable. |
 | [`06E_spotify_discovery_sync.py`](./06E_spotify_discovery_sync.py) | **CANONICAL / CROWN JEWEL** | Cross-references your local artists with your actual Spotify listening history and auto-generates per-genre "Essentials -- Lang -- Genre" playlists for the intersection. |
 
@@ -452,7 +452,7 @@ The skill lives at [`ultimate-music-manager/`](./ultimate-music-manager/) in thi
 | [`SKILL.md`](./ultimate-music-manager/SKILL.md) | Main agent instruction document — setup, config, phase-by-phase reference, troubleshooting |
 | [`_meta.json`](./ultimate-music-manager/_meta.json) | ClawHub registry metadata (slug + version) |
 | [`scripts/preflight.sh`](./ultimate-music-manager/scripts/preflight.sh) | 7-point environment validator (Python 3.12, venv, deps, `.env`, `MUSIC_ROOT`, FFmpeg) |
-| [`scripts/run-pipeline.sh`](./ultimate-music-manager/scripts/run-pipeline.sh) | Single-command pipeline runner with `--skip-shazam`, `--spotify`, `--dry-run` flags |
+| [`enrich_in_place.py`](./enrich_in_place.py) | Canonical in-place apply: Lidarr metadata, tag/art/lyric writes, dry-run by default, `--apply` to write |
 | [`scripts/status.sh`](./ultimate-music-manager/scripts/status.sh) | Dashboard: file counts, data file sizes, pipeline progress |
 | [`hooks/safety-guard.sh`](./ultimate-music-manager/hooks/safety-guard.sh) | PreToolUse hook that intercepts destructive scripts and requires confirmation |
 | [`hooks/HOOK.md`](./ultimate-music-manager/hooks/HOOK.md) | Hook metadata (OpenClaw format) |
@@ -474,15 +474,13 @@ You don't need ClawHub to use the scripts — they work standalone from the repo
 bash ultimate-music-manager/scripts/preflight.sh
 
 # Preview what the pipeline will do
-bash ultimate-music-manager/scripts/run-pipeline.sh --dry-run
+python enrich_in_place.py --dry
 
 # Run the full pipeline
-bash ultimate-music-manager/scripts/run-pipeline.sh
+python enrich_in_place.py --apply
 
-# Run including Spotify sync
-bash ultimate-music-manager/scripts/run-pipeline.sh --spotify
-
-# Check status at any time
+# Check pipeline status at any time
+python pipeline_state.py show
 bash ultimate-music-manager/scripts/status.sh
 ```
 

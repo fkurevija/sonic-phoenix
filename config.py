@@ -31,7 +31,8 @@ MUSIC_ROOT
 Optional environment variables (with defaults)
 ----------------------------------------------
 SORTED_ROOT        default: ``<MUSIC_ROOT>/Sorted``
-DATA_DIR           default: ``<MUSIC_ROOT>/.data``
+DATA_DIR           default: ``<MUSIC_ROOT>/.data`` | Machine-generated JSON artifacts
+STATE_DIR          default: ``<MUSIC_ROOT>/.state`` | Durable state: backups, origin maps, reports, stage ledger
 DUPLICATES_STAGING default: ``<MUSIC_ROOT>/sonic-phoenix/Duplicates_Staging``
 UNIDENTIFIED_DIR   default: ``<SORTED_ROOT>/Unidentified``
 FFMPEG_BIN         default: ``<MUSIC_ROOT>/ffmpeg/bin`` (optional; only used
@@ -144,13 +145,14 @@ SORTED_ROOT: Path = _env_path("SORTED_ROOT", MUSIC_ROOT / "Sorted")
 
 # Working data: regenerable caches, metadata catalogs, Shazam results,
 # enrichment reports and logs. Everything here can be recreated between
-# runs and is safe to delete. Durable state (backups, reports, maps and
-# the stage ledger) lives under STATE_DIR.
+# runs and is safe to delete. Durable state (backups, origin maps, reports
+# and the stage ledger) lives under STATE_DIR.
 DATA_DIR: Path = _env_path("DATA_DIR", MUSIC_ROOT / ".data")
 
 # Durable state: backups, origin maps, reports, state ledger. Unlike
 # DATA_DIR this directory is NOT disposable — its contents are meant to
-# survive clean re-runs of the pipeline.
+# survive clean re-runs of the pipeline. It is deliberately OUTSIDE
+# DATA_DIR so that clearing the caches never clears rollback state.
 STATE_DIR: Path = _env_path("STATE_DIR", MUSIC_ROOT / ".state")
 
 
@@ -204,7 +206,7 @@ ENRICHMENT_REPORT = DATA_DIR / "enrichment_report.json"
 ORIGIN_MAP = DATA_DIR / "origin_map.json"
 PUBLISH_REPORT: Path = DATA_DIR / "publish_report.json"
 IN_PLACE_REPORT = DATA_DIR / "in_place_enrichment_report.json"
-IN_PLACE_STATE = DATA_DIR / "in_place_state.json"
+IN_PLACE_STATE = STATE_DIR / "in_place_state.json"
 TAG_BACKUP_DIR: Path = STATE_DIR / "tag_backups"
 MISMATCH_REPORT = DATA_DIR / "mismatch_report.json"
 
@@ -212,10 +214,10 @@ MISMATCH_REPORT = DATA_DIR / "mismatch_report.json"
 FINAL_CATALOG = DATA_DIR / "final_catalog.json"
 
 # Phase 6 — Spotify sync state (resumable)
-SPOTIFY_TOKEN_CACHE = DATA_DIR / ".spotify_token_cache"
-SPOTIFY_SYNC_STATE = DATA_DIR / "spotify_sync_state.json"
-SPOTIFY_DISCOVERY_STATE = DATA_DIR / "discovery_sync_state.json"
-SPOTIFY_BACKUP_DIR = DATA_DIR / "spotify_backups"
+SPOTIFY_TOKEN_CACHE = STATE_DIR / ".spotify_token_cache"
+SPOTIFY_SYNC_STATE = STATE_DIR / "spotify_sync_state.json"
+SPOTIFY_DISCOVERY_STATE = STATE_DIR / "discovery_sync_state.json"
+SPOTIFY_BACKUP_DIR = STATE_DIR / "spotify_backups"
 
 
 # ---------------------------------------------------------------------------
@@ -296,6 +298,7 @@ SPOTIFY_SCOPES: str = (
 SKIP_DIRNAMES: set[str] = {
     "sonic-phoenix",
     ".data",
+    ".state",
     ".venv",
     ".venv12",
     ".git",
@@ -304,6 +307,7 @@ SKIP_DIRNAMES: set[str] = {
     "__pycache__",
     "ffmpeg",
     "Duplicates_Staging",
+    ".deleted",
 }
 
 
