@@ -2,7 +2,7 @@
 
 <p align="center">
   [![CI](https://github.com/fkurevija/ultimate-music-manager/actions/workflows/tests.yml/badge.svg)](https://github.com/fkurevija/ultimate-music-manager/actions/workflows/tests.yml)
-  ![Python](https://img.shields.io/badge/Python-3.10+-%232D7044.svg?style=for-the-badge&logo=python&logoColor=white)
+  ![Python](https://img.shields.io/badge/Python-3.10+-2D7044.svg?style=for-the-badge&logo=python&logoColor=white)
   ![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)
   ![Coverage](https://img.shields.io/badge/Coverage-%E2%89%A575%25-success?style=for-the-badge)
 </p>
