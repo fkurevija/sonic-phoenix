@@ -58,6 +58,7 @@ import time
 from pathlib import Path
 
 import config
+import pipeline_utils
 from spotify_auth import get_current_user_id, get_spotify_client
 
 try:
@@ -109,6 +110,17 @@ def get_track_metadata(file_path: Path) -> dict:
     return meta
 
 
+def track_identity(track: dict) -> str:
+    """Stable identity for a track: normalised, case/whitespace-insensitive.
+
+    Used to key resumable state by the track itself (artist + title) rather
+    than by a filesystem path, so files moved between runs still reconcile.
+    """
+    return "|".join(
+        str(track.get(k) or "").strip().lower() for k in ("artist", "title")
+    )
+
+
 class SyncEngine:
     def __init__(self) -> None:
         self.sp = get_spotify_client()
@@ -127,10 +139,9 @@ class SyncEngine:
         return {"processed_files": {}, "playlists": {}}
 
     def _save_state(self) -> None:
-        config.SPOTIFY_SYNC_STATE.write_text(
-            json.dumps(self.state, indent=4),
-            encoding="utf-8",
-        )
+        # Atomic + locked: the state file is shared across resumable runs.
+        with pipeline_utils.file_lock("spotify_sync_state"):
+            pipeline_utils.atomic_write_json(config.SPOTIFY_SYNC_STATE, self.state)
 
     # ---- playlist ----
     def get_or_create_playlist(self, name: str) -> str:
@@ -210,21 +221,20 @@ class SyncEngine:
             except ValueError:
                 continue
 
-            existing = self.state["processed_files"].get(rel_path)
+            meta = get_track_metadata(file_path)
+            ident = track_identity(meta)
+            existing = self.state["processed_files"].get(ident)
             if existing and existing.get("status") == "synced":
                 continue
 
             playlist_name = "Local Library"
             playlist_id = self.get_or_create_playlist(playlist_name)
 
-            meta = get_track_metadata(file_path)
-            logging.info(f"Processing: {meta['artist']} - {meta['title']}")
-
             track_data = self.search_spotify(meta["title"], meta["artist"])
             if track_data:
                 uri = track_data["uri"]
                 pending_by_playlist.setdefault(playlist_id, []).append(uri)
-                self.state["processed_files"][rel_path] = {
+                self.state["processed_files"][ident] = {
                     "status": "matched",
                     "uri": uri,
                     "matched_as": (

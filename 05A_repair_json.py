@@ -27,7 +27,10 @@ import logging
 
 import argparse
 import json
+import datetime
 from pathlib import Path
+
+import pipeline_utils
 
 import config
 
@@ -39,7 +42,15 @@ def repair_json(path: Path) -> bool:
         print("[error] file does not exist.")
         return False
 
-    content = path.read_text(encoding="utf-8").strip()
+    original_content = path.read_text(encoding="utf-8")
+    content = original_content.strip()
+
+    # Timestamped backup of the corrupt file, under the durable state dir.
+    backup_dir = config.STATE_DIR / "json_repair_backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup = backup_dir / f"{path.name}.{stamp}.bak"
+    pipeline_utils.atomic_write_text(backup, original_content)
 
     # Strategy 1: cut at the last "    }," and seal.
     last_block_end = content.rfind("    },")
@@ -47,31 +58,37 @@ def repair_json(path: Path) -> bool:
         fixed = content[: last_block_end + 6].rstrip(",") + "\n}"
         try:
             json.loads(fixed)
-            path.write_text(fixed, encoding="utf-8")
+            pipeline_utils.atomic_write_text(path, fixed)
             print("[ok] repaired by truncating to last full block.")
             return True
         except json.JSONDecodeError as exc:
             logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
-    # Strategy 2: aggressive char-by-char truncation.
+    # Strategy 2: aggressive char-by-char truncation (smallest prefix first).
+    # This drops any trailing record that was still being written when the
+    # stream was cut, so a partial '    "b": 2,' does not survive into the
+    # result. The degenerate empty-object '{}' is not a real recovery.
     print("Falling back to character-by-character repair...")
-    for i in range(len(content), max(0, len(content) - 1000), -1):
+    for i in range(0, len(content) + 1):
         candidate = content[:i].strip()
         if not candidate.endswith("}"):
-            candidate += "\n}"
+            candidate += "}"
         try:
             json.loads(candidate)
-            path.write_text(candidate, encoding="utf-8")
-            print("[ok] repaired by aggressive truncation.")
-            return True
         except json.JSONDecodeError:
             continue
+        if candidate in ("{}", "{\n}"):
+            continue
+        pipeline_utils.atomic_write_text(path, candidate)
+        print("[ok] repaired by aggressive truncation.")
+        return True
 
     print("[error] could not repair automatically. Manual edit required.")
     return False
 
 
 def main() -> None:
+    pipeline_utils.require_confirm(__file__)
     parser = argparse.ArgumentParser(description="Repair a corrupted JSON state file")
     parser.add_argument(
         "path",

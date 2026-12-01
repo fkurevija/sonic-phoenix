@@ -142,10 +142,27 @@ MUSIC_ROOT: Path = _env_path("MUSIC_ROOT", _REPO_DIR.parent)
 #   <SORTED_ROOT>/<Language>/<Artist>/<Album>/<Artist> - <Title>.<ext>
 SORTED_ROOT: Path = _env_path("SORTED_ROOT", MUSIC_ROOT / "Sorted")
 
-# Working data: catalogs, Shazam results, enrichment caches, state files.
-# This directory holds machine-generated JSON and is safe to delete between
-# runs (everything in it can be regenerated).
+# Working data: regenerable caches, metadata catalogs, Shazam results,
+# enrichment reports and logs. Everything here can be recreated between
+# runs and is safe to delete. Durable state (backups, reports, maps and
+# the stage ledger) lives under STATE_DIR.
 DATA_DIR: Path = _env_path("DATA_DIR", MUSIC_ROOT / ".data")
+
+# Durable state: backups, origin maps, reports, state ledger. Unlike
+# DATA_DIR this directory is NOT disposable — its contents are meant to
+# survive clean re-runs of the pipeline.
+STATE_DIR: Path = _env_path("STATE_DIR", MUSIC_ROOT / ".state")
+
+
+def guard_data_dir_deletion(path: Path) -> None:
+    """Refuse to delete durable state. ``DATA_DIR`` caches are disposable."""
+    resolved = Path(path).resolve()
+    durable = STATE_DIR.resolve()
+    if resolved == durable or durable in resolved.parents:
+        raise SystemExit(
+            f"Refusing to delete {path}: it is durable state under "
+            f"STATE_DIR={STATE_DIR}. Only DATA_DIR (caches) is disposable."
+        )
 
 # Staging area for suspected duplicates. The pipeline NEVER deletes audio;
 # it only moves into this folder so the user can review and delete manually.
@@ -185,12 +202,10 @@ HASH_TIMESTAMPS = DATA_DIR / "hash_timestamps.json"
 # Phase 4 — Enrichment caches and reports
 ENRICHMENT_REPORT = DATA_DIR / "enrichment_report.json"
 ORIGIN_MAP = DATA_DIR / "origin_map.json"
-PUBLISH_REPORT = DATA_DIR / "publish_report.json"
+PUBLISH_REPORT: Path = DATA_DIR / "publish_report.json"
 IN_PLACE_REPORT = DATA_DIR / "in_place_enrichment_report.json"
 IN_PLACE_STATE = DATA_DIR / "in_place_state.json"
-TAG_BACKUP_DIR = DATA_DIR / "tag_backups"
-ORIGIN_MAP = DATA_DIR / "origin_map.json"
-PUBLISH_REPORT = DATA_DIR / "publish_report.json"
+TAG_BACKUP_DIR: Path = STATE_DIR / "tag_backups"
 MISMATCH_REPORT = DATA_DIR / "mismatch_report.json"
 
 # Phase 5 — Finalised, read-only library snapshot
@@ -233,7 +248,23 @@ NETWORK_CACHE_DIR: Path = _env_path("NETWORK_CACHE_DIR", DATA_DIR / "network_cac
 ITUNES_COUNTRIES: list[str] = _env_list("ITUNES_COUNTRIES", ["US", "GB"])
 
 # Audio file extensions the pipeline recognises. Add or remove freely.
+# These are the formats that may exist in the library (discoverable).
 AUDIO_EXTENSIONS: set[str] = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".wma", ".aac", ".opus"}
+
+# Audio file extensions that are taggable (readable/writable by mutagen).
+# Formats such as .ogg/.opus/.aac/.wma may be played but cannot be written
+# with ID3/Vorbis/MP4 tags, so they are reported as untaggable and skipped.
+TAGGABLE_EXTENSIONS: set[str] = {".mp3", ".m4a", ".flac", ".wav"}
+
+# Lyrics are opt-in: fetched only when explicitly enabled. The default for
+# the enrichment phases is off (04I does not fetch lyrics unless the policy
+# below says so). This is the single source of truth for the lyric policy.
+_LYRICS_ENABLED: bool = False
+
+
+def lyrics_enabled(force: bool = False) -> bool:
+    """Return True when lyric fetching is enabled (opt-in, default off)."""
+    return force or _LYRICS_ENABLED
 
 
 # ---------------------------------------------------------------------------

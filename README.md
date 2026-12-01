@@ -231,7 +231,8 @@ The repo ships with a `.gitignore` that excludes `.env`, `.venv/`, `.data/`, `So
 | -------- | -------- | ------- | ------- |
 | `MUSIC_ROOT` | **Yes** | — | Absolute path to the root of your music collection |
 | `SORTED_ROOT` | No | `<MUSIC_ROOT>/Sorted` | Where the organised library lives |
-| `DATA_DIR` | No | `<MUSIC_ROOT>/.data` | Where pipeline state files are written |
+| `DATA_DIR` | No | `<MUSIC_ROOT>/.data` | Regenerable caches: catalogs, reports, logs (deletable between runs) |
+| `STATE_DIR` | No | `<MUSIC_ROOT>/.state` | Durable state: origin maps, backups and stage ledger (PRESERVED on re-runs) |
 | `DUPLICATES_STAGING` | No | `<MUSIC_ROOT>/sonic-phoenix/Duplicates_Staging` | Where bit-for-bit duplicates are staged |
 | `UNIDENTIFIED_DIR` | No | `<SORTED_ROOT>/Unidentified` | Where tracks that can't be classified land |
 | `FFMPEG_BIN` | No | `<MUSIC_ROOT>/ffmpeg/bin` | Path to FFmpeg binary (only for non-MP3 formats) |
@@ -511,7 +512,14 @@ This intercepts attempts to run destructive scripts (`05D`, `05F`, `total_scrub`
 
 ## Data files produced
 
-All working state lives under `<DATA_DIR>` (default `<MUSIC_ROOT>/.data/`). Every file here is regenerable — safe to delete if you want to start over.
+Working state is split into two directories:
+
+- `<DATA_DIR>` (default `<MUSIC_ROOT>/.data/`) — regenerable caches, metadata
+  catalogs, Shazam results, enrichment reports and logs. Every file here is
+  regenerable and safe to delete if you want to start over.
+- `<STATE_DIR>` (default `<MUSIC_ROOT>/.state/`) — durable state: backup files,
+  origin maps, reports and the stage ledger. This directory is meant to be
+  preserved across re-runs of the pipeline.
 
 | File | Written by | Purpose |
 | ---- | ---------- | ------- |

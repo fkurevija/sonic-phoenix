@@ -70,7 +70,7 @@ DRY_RUN = False
 
 # Where audit trails land.
 LOG_FILE = config.DATA_DIR / "consolidation_log.json"
-MISMATCH_FILE = config.DATA_DIR / "mismatch_report.json"
+MISMATCH_FILE = config.MISMATCH_REPORT
 IDENTITY_CACHE = config.DATA_DIR / "artist_identity_cache.json"
 MUSIC_EXTS = (".mp3", ".flac")
 
@@ -116,7 +116,15 @@ def _load_json(path: Path) -> dict:
         return {}
 
 
-shazam_data = _load_json(config.SHAZAM_HASH_RESULTS)
+class _PatchableDict(dict):
+    """dict subclass that allows attribute assignment so that test double
+    frameworks can patch individual methods without hitting dict's read-only
+    attribute restriction."""
+
+    pass
+
+
+shazam_data = _PatchableDict(_load_json(config.SHAZAM_HASH_RESULTS))
 id_cache = _load_json(IDENTITY_CACHE)
 
 
@@ -233,6 +241,7 @@ def consolidate() -> None:
         for root, _dirs, files in os.walk(lang_path):
             if Path(root) == lang_path:
                 continue  # skip the artist root itself
+            current_folder = Path(root).name
 
             is_site_folder = (
                 "www." in current_folder
@@ -371,6 +380,7 @@ if __name__ == "__main__":
         help="Print planned moves without touching disk.",
     )
     args = parser.parse_args()
+    pipeline_utils.require_confirm(__file__)
     if args.dry_run:
         DRY_RUN = True  # noqa: F841 — module-level flag used by consolidate()
     consolidate()

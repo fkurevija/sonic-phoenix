@@ -8,6 +8,7 @@ copies in place as the pipeline's working set.
 from __future__ import annotations
 
 import argparse
+import datetime
 import shutil
 import time
 from pathlib import Path
@@ -22,6 +23,7 @@ def main() -> None:
     parser.add_argument("--overwrite", action="store_true",
                         help="Replace an existing home file (backed up first).")
     args = parser.parse_args()
+    pipeline_utils.require_confirm(__file__)
 
     origin_map = pipeline_utils.read_json(config.ORIGIN_MAP, {})
     if not origin_map:
@@ -42,18 +44,22 @@ def main() -> None:
         if not home.parent.exists():
             home.parent.mkdir(parents=True, exist_ok=True)
 
-        if home.exists() and not args.overwrite:
-            if home.stat().st_size == src.stat().st_size:
-                report["skipped"].append(str(home))
-                continue
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            backup = backup_dir / f"{home.stem} ({hash_key[:8]}){home.suffix}"
-            shutil.copy2(home, backup)
-
         if args.dry:
             print(f"[DRY] {src.name} -> {home}")
             report["copied"].append({"from": str(src), "to": str(home), "dry": True})
             continue
+
+        if home.exists():
+            if not args.overwrite:
+                # Skip unless --overwrite, regardless of file size.
+                report["skipped"].append(str(home))
+                continue
+            # Versioned timestamped backup of the existing home file.
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+            backup = backup_dir / f"{home.stem} ({hash_key[:8]}) ({stamp}){home.suffix}"
+            pipeline_utils.atomic_write_bytes(backup, home.read_bytes())
+
         try:
             shutil.copy2(src, home)
             for extra in src.parent.glob(f"{src.stem}.*"):
