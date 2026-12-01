@@ -40,7 +40,10 @@ info()  { printf "       %s\n" "$1"; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # scripts/ sits inside the skill folder which sits inside the repo
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
-
+if [ ! -f "$REPO_ROOT/config.py" ]; then
+    # Installed-skill layout: the skill is one level deeper than the repo root.
+    REPO_ROOT="$(dirname "$REPO_ROOT")"
+fi
 if [ ! -f "$REPO_ROOT/config.py" ]; then
     fail "Cannot find config.py. Expected repo root at: $REPO_ROOT"
 fi

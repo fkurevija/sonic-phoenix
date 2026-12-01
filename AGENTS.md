@@ -99,7 +99,7 @@ This is the `fkurevija/sonic-phoenix` fork of `drajb/sonic-phoenix`. See `SECURI
 - **Runtime**: managed by [`uv`](https://docs.astral.sh/uv/)
 - **Audio**: [`mutagen`](https://mutagen.readthedocs.io/) (ID3 tags, cover art, lyrics), [`ShazamIO`](https://github.com/shazamio/ShazamIO) (acoustic fingerprinting)
 - **Metadata**: [`langdetect`](https://github.com/Mimino666/langdetect) (language classification), [`lrcsyncer`](https://github.com/...)
-- **Testing**: pytest under `test/`
+- **Testing**: pytest under `tests/`
 - **Quality**: ruff for lint, ty for type checking (if configured)
 
 ### Commands

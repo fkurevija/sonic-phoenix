@@ -131,7 +131,7 @@ async def _shazam_recognize(shazam, key: str):
     for attempt in range(3):
         breaker.check()
         try:
-            out = await _shazam_recognize(shazam, key)
+            out = await shazam.recognize(key)
             breaker.success()
             return out
         except Exception as exc:  # noqa: BLE001
@@ -164,7 +164,7 @@ async def identify_file(
         try:
             # shazamio uploads only a short audio fingerprint, not the
             # whole file, so bandwidth cost is small even over cellular.
-            out = await shazam.recognize(key)
+            out = await _shazam_recognize(shazam, key)
 
             if "track" in out:
                 track = out["track"]

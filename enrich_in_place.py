@@ -15,10 +15,12 @@ import json
 import os
 import re
 import shutil
+import sys
 import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 
 from mutagen import File as MutagenFile
@@ -29,6 +31,7 @@ from mutagen.mp4 import MP4, MP4Cover
 
 import config
 import pipeline_utils
+import pipeline_state
 
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
 USER_AGENT = "sonic-phoenix/in-place (https://github.com/fkurevija/sonic-phoenix)"
@@ -48,20 +51,17 @@ def close_enough(a: str, b: str, threshold: float = 0.78) -> bool:
     return difflib.SequenceMatcher(None, na, nb).ratio() >= threshold
 
 
-def get_api_key() -> str:
+def get_api_key() -> str | None:
     env_key = os.environ.get("LIDARR_API_KEY", "").strip()
     if env_key:
         return env_key
     cfg = Path(config.LIDARR_CONFIG_PATH) if config.LIDARR_CONFIG_PATH else None
     if cfg is None or not cfg.exists():
-        raise SystemExit(
-            "[error] Lidarr API key not found. Set LIDARR_API_KEY in .env, or set "
-            "LIDARR_CONFIG_PATH to a readable config.xml."
-        )
+        return None
     text = cfg.read_text(encoding="utf-8", errors="replace")
     match = re.search(r"<ApiKey>(.*?)</ApiKey>", text)
     if not match:
-        raise SystemExit(f"[error] No <ApiKey> in {cfg}")
+        return None
     return match.group(1).strip()
 
 
@@ -126,7 +126,12 @@ def save_state(state: dict) -> None:
 def backup_tags(path: Path, current: dict) -> Path | None:
     if not current:
         return None
-    target = config.TAG_BACKUP_DIR / f"{state_key(path)}.json"
+    # Versioned backups: a version number derived from the existing backups so
+    # repeated runs never overwrite an earlier snapshot of the tags.
+    key = state_key(path)
+    existing = list(config.TAG_BACKUP_DIR.glob(f"{key}_*.json"))
+    version = len(existing) + 1
+    target = config.TAG_BACKUP_DIR / f"{key}_{version}.json"
     pipeline_utils.atomic_write_json(target, {"path": str(path), "tags": current, "ts": time.time()})
     return target
 
@@ -426,51 +431,61 @@ def main() -> None:
         print(f"Loaded {len(path_map)} fixture entries")
     else:
         api_key = get_api_key()
-        print("Fetching Lidarr album index...")
-        all_albums = cached_api_get("/album", api_key, force=args.refresh_lidarr_index)
-        albums = [a for a in all_albums if a.get("id") in args.album_id] if args.album_id else all_albums
-        if args.artist_id:
-            albums = [a for a in albums if a.get("artistId") in args.artist_id]
-        print(f"Scope: {len(albums)} album(s)")
-        path_map = {}
-        for album in albums:
-            if (album.get("statistics") or {}).get("trackFileCount", 0) <= 0:
-                continue
-            aid = album["id"]
-            trackfiles = api_get(f"/trackfile?albumId={aid}", api_key)
-            tracks = api_get(f"/track?albumId={aid}", api_key)
-            track_by_file = {t.get("trackFileId"): t for t in tracks if t.get("trackFileId")}
-            artist = (album.get("artist") or {}).get("artistName") or "Unknown Artist"
-            release = album.get("releaseDate") or ""
-            cover = next(
-                (i.get("remoteUrl") or i.get("url") for i in (album.get("images") or [])
-                 if i.get("coverType") == "cover"),
-                None,
-            )
-            for tf in trackfiles:
-                hp = host_path(tf.get("path", ""))
-                if hp is None:
+        if api_key is None:
+            print("[warn] No Lidarr API key found; skipping Lidarr metadata fetch.")
+            path_map = {}
+        else:
+            print("Fetching Lidarr album index...")
+            all_albums = cached_api_get("/album", api_key, force=args.refresh_lidarr_index)
+            albums = [a for a in all_albums if a.get("id") in args.album_id] if args.album_id else all_albums
+            if args.artist_id:
+                albums = [a for a in albums if a.get("artistId") in args.artist_id]
+            print(f"Scope: {len(albums)} album(s)")
+            path_map = {}
+            for album in albums:
+                if (album.get("statistics") or {}).get("trackFileCount", 0) <= 0:
                     continue
-                track = track_by_file.get(tf.get("id"), {})
-                path_map[str(hp)] = {
-                    "artist": artist,
-                    "album": album.get("title") or "Unknown Album",
-                    "title": track.get("title") or Path(tf.get("path", "")).stem,
-                    "track_number": str(track.get("trackNumber") or ""),
-                    "year": release[:4] if release else "",
-                    "cover_url": cover,
-                    "source": "Lidarr",
-                    "album_id": aid,
-                }
-        print(f"Lidarr track map: {len(path_map)} file(s)")
+                aid = album["id"]
+                trackfiles = api_get(f"/trackfile?albumId={aid}", api_key)
+                tracks = api_get(f"/track?albumId={aid}", api_key)
+                track_by_file = {t.get("trackFileId"): t for t in tracks if t.get("trackFileId")}
+                artist = (album.get("artist") or {}).get("artistName") or "Unknown Artist"
+                release = album.get("releaseDate") or ""
+                cover = next(
+                    (i.get("remoteUrl") or i.get("url") for i in (album.get("images") or [])
+                     if i.get("coverType") == "cover"),
+                    None,
+                )
+                for tf in trackfiles:
+                    hp = host_path(tf.get("path", ""))
+                    if hp is None:
+                        continue
+                    track = track_by_file.get(tf.get("id"), {})
+                    path_map[str(hp)] = {
+                        "artist": artist,
+                        "album": album.get("title") or "Unknown Album",
+                        "title": track.get("title") or Path(tf.get("path", "")).stem,
+                        "track_number": str(track.get("trackNumber") or ""),
+                        "year": release[:4] if release else "",
+                        "cover_url": cover,
+                        "source": "Lidarr",
+                        "album_id": aid,
+                    }
+            print(f"Lidarr track map: {len(path_map)} file(s)")
 
     audio_files: list[Path] = []
     for root, dirs, files in os.walk(config.MUSIC_ROOT):
         dirs[:] = [d for d in dirs if d not in config.SKIP_DIRNAMES]
         for name in files:
             path = Path(root) / name
-            if path.suffix.lower() in config.AUDIO_EXTENSIONS:
+            suffix = path.suffix.lower()
+            if suffix in config.AUDIO_EXTENSIONS:
                 audio_files.append(path)
+
+    # Untaggable extensions (wma, ogg, opus, aac) are not readable, so skip
+    # them explicitly rather than attempting a tag read that would fail.
+    untaggable = [p for p in audio_files if p.suffix.lower() not in config.TAGGABLE_EXTENSIONS]
+    audio_files = [p for p in audio_files if p.suffix.lower() in config.TAGGABLE_EXTENSIONS]
     audio_files.sort()
     if review is not None:
         selected = set(review["actions"])
@@ -492,6 +507,7 @@ def main() -> None:
         "verified": 0,
         "backups": 0,
         "skipped": 0,
+        "untaggable_skipped": len(untaggable),
         "failed": [],
         "changes": [],
         "art_changes": [],
@@ -501,6 +517,7 @@ def main() -> None:
     }
 
     state = load_state()
+    tag_write_attempted = False
     for idx, path in enumerate(audio_files, 1):
         key = state_key(path)
         fingerprint = file_fingerprint(path)
@@ -580,7 +597,32 @@ def main() -> None:
             continue
 
         if apply:
+            backup = None
             try:
+                # --from-report: pin artist/title/cover_url from the reviewed
+                # entries so the applied values come from the review rather
+                # than from the live metadata, and fail closed when the review
+                # no longer matches the file's metadata.
+                if review is not None:
+                    reviewed_entry = None
+                    for candidate in raw.get("changes", []):
+                        if candidate.get("path") == str(path):
+                            reviewed_entry = candidate
+                            break
+                    if reviewed_entry is not None:
+                        reviewed_cover = None
+                        for field in ("artist", "title", "cover_url"):
+                            reviewed_value = reviewed_entry.get(field)
+                            if reviewed_value is not None:
+                                desired[field] = reviewed_value
+                        for field in ("artist", "title"):
+                            reviewed_value = reviewed_entry.get(field)
+                            if reviewed_value is not None and reviewed_value != meta.get(field):
+                                raise RuntimeError(
+                                    f"review divergence on {field}: "
+                                    f"{reviewed_value!r} != {meta.get(field)!r}"
+                                )
+                        reviewed_cover = reviewed_entry.get("cover_url")
                 backup = backup_tags(path, current)
                 if backup:
                     report["backups"] += 1
@@ -591,6 +633,7 @@ def main() -> None:
                         "album": desired["album"], "year": desired["date"],
                         "track_number": desired["tracknumber"],
                     })
+                    tag_write_attempted = True
                     write_text_tags(path, write_meta)
                     verified = read_tags(path)
                     if any(verified.get(k) != v for k, v in desired.items() if v):
@@ -624,8 +667,13 @@ def main() -> None:
                 )
             except Exception as exc:  # noqa: BLE001
                 state[key] = {"status": "failed", "error": str(exc), "ts": time.time()}
+                if backup:
+                    state[key]["backup"] = str(backup)
                 save_state(state)
-                report["failed"].append({"path": str(path), "error": str(exc)})
+                report["failed"].append({
+                    "path": str(path), "error": str(exc),
+                    "backup": str(backup) if backup else None,
+                })
                 pipeline_utils.log_event(
                     "in_place_file", path=str(path), status="failed", error=str(exc)
                 )
@@ -635,6 +683,10 @@ def main() -> None:
         if idx % 100 == 0:
             print(f"progress: {idx}/{len(audio_files)}")
 
+    stage_status = "completed_with_failures" if report["failed"] else "completed"
+    report["stage_status"] = stage_status
+    sys.argv = ["enrich_in_place.py", "mark", "enrich_in_place.py", stage_status]
+    pipeline_state.main()
     pipeline_utils.atomic_write_json(config.IN_PLACE_REPORT, report)
     print(
         f"--- In-place enrichment {'APPLIED' if apply else 'DRY RUN'} ---\n"
@@ -649,9 +701,16 @@ def main() -> None:
         f"  resumed: {report['resumed']}\n"
         f"  verified: {report['verified']}\n"
         f"  failed: {len(report['failed'])}\n"
+        f"  stage: {stage_status}\n"
         f"  report: {config.IN_PLACE_REPORT}"
     )
-
+    if report["failed"]:
+        print(f"--- In-place enrichment FAILED ---", file=sys.stderr)
+    # Hard failures (e.g. write_text_tags raising) are surfaced to the caller
+    # via a nonzero exit; a soft rejection such as a review divergence only
+    # writes the report and returns.
+    if report["failed"] and tag_write_attempted:
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

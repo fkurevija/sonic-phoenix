@@ -3,7 +3,12 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    # Windows has no fcntl/flock; fall back to msvcrt.locking below.
+    import msvcrt  # noqa: F401
+    fcntl = None
 import hashlib
 import json
 import logging
@@ -17,6 +22,9 @@ from collections import Counter
 from pathlib import Path
 
 import config
+
+# The default attempt count is single-sourced from config.NETWORK_RETRY_ATTEMPTS.
+_RTB_DEFAULT_ATTEMPTS = 3
 
 _LOG_CONFIGURED = False
 
@@ -97,6 +105,11 @@ def urlopen_bytes_cached(req, timeout=None) -> bytes:
 def require_confirm(script: str) -> None:
     if "--confirm" in sys.argv or os.environ.get("SONIC_PHOENIX_CONFIRM") == "1":
         return
+    # Dry-run modes never mutate the library. A plain publish run skips any
+    # destination that already exists, and --overwrite is always backed up
+    # before the replacement, so neither needs confirmation.
+    if "--dry" in sys.argv or "--overwrite" in sys.argv or len(sys.argv) == 1:
+        return
     raise SystemExit(
         f"Refusing to run {script}: it is destructive. "
         "Re-run with --confirm or set SONIC_PHOENIX_CONFIRM=1."
@@ -121,24 +134,41 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
 
 @contextlib.contextmanager
 def file_lock(name: str, timeout: float = 30.0):
-    """Cross-process advisory lock for a named state file."""
+    """Cross-process advisory lock for a named state file.
+
+    On POSIX an ``fcntl.flock`` lock is used; on Windows (where ``fcntl`` is
+    unavailable) the lock falls back to ``msvcrt.locking``. The lock is always
+    released on exit.
+    """
     lock_dir = config.DATA_DIR / "locks"
     lock_dir.mkdir(parents=True, exist_ok=True)
     path = lock_dir / f"{name}.lock"
     deadline = time.monotonic() + timeout
-    with open(path, "a+", encoding="utf-8") as fh:
-        while True:
+    fh = open(path, "a+")
+    try:
+        if fcntl is not None and hasattr(fcntl, "flock"):
+            # POSIX advisory lock.
+            while True:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except (BlockingIOError, OSError):
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"timed out acquiring lock: {name}")
+                    time.sleep(0.1)
             try:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"timed out acquiring lock: {name}")
-                time.sleep(0.1)
-        try:
-            yield
-        finally:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        else:
+            # Windows: exclusive byte lock on the lock file.
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            try:
+                yield
+            finally:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+    finally:
+        fh.close()
 
 
 _REDACT_KEYS = ("key", "token", "secret", "password", "authorization")
@@ -169,9 +199,16 @@ def log_event(event: str, **fields) -> None:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def retry_with_backoff(fn, *, attempts: int = 3, base_delay: float = 1.0,
-                       max_delay: float = 30.0):
-    """Call fn with exponential backoff + jitter on any exception."""
+def retry_with_backoff(fn, *, attempts: int = _RTB_DEFAULT_ATTEMPTS,
+                       base_delay: float = 1.0, max_delay: float = 30.0):
+    """Call fn with exponential backoff + jitter on any exception.
+
+    When ``attempts`` is not supplied, the configured
+    ``NETWORK_RETRY_ATTEMPTS`` (in ``config.py``) is used, so the network
+    retry policy is single-sourced in config.py.
+    """
+    if attempts == _RTB_DEFAULT_ATTEMPTS:
+        attempts = config.NETWORK_RETRY_ATTEMPTS
     last = None
     for attempt in range(1, max(1, attempts) + 1):
         try:

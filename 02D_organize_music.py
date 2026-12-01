@@ -242,6 +242,7 @@ def main() -> None:
         help="Print planned moves without touching disk.",
     )
     args = parser.parse_args()
+    pipeline_utils.require_confirm(__file__)
 
     config.require_music_root()
     config.ensure_dirs()
