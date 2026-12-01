@@ -2,9 +2,9 @@
 
 <p align="center">
   [![CI](https://github.com/fkurevija/ultimate-music-manager/actions/workflows/tests.yml/badge.svg)](https://github.com/fkurevija/ultimate-music-manager/actions/workflows/tests.yml)
-  ![Python](https://img.shields.io/badge/Python-3.10+-#2D7044?style=flat-square&logo=python&logoColor=white)
-  ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
-  ![Coverage](https://img.shields.io/badge/Coverage-%E2%89%A575%25-success?style=flat-square)
+  ![Python](https://img.shields.io/badge/Python-3.10+-#2D7044?style=for-the-badge&logo=python&logoColor=white)
+  ![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)
+  ![Coverage](https://img.shields.io/badge/Coverage-%E2%89%A575%25-success?style=for-the-badge)
 </p>
 
 Standalone audio library organizer: transforms a chaotic collection into a pristine, language-aware, Lidarr-integrated library with correct ID3 tags, embedded artwork, and optional Spotify sync. See [SECURITY.md](SECURITY.md) for security hardening details.
