@@ -1,10 +1,8 @@
-# Sanitized fork
+# Ultimate Music Manager
 
-This is `fkurevija/sonic-phoenix`, a hardened fork of `drajb/sonic-phoenix`. See [SECURITY.md](SECURITY.md) for scanner findings and changes. No runtime cloning, no environment dumping, agent-neutral hooks. Destructive scripts remain - confirm before running.
+Standalone audio library organizer: transforms a chaotic collection into a pristine, language-aware, Lidarr-integrated library with correct ID3 tags, embedded artwork, and optional Spotify sync. See [SECURITY.md](SECURITY.md) for security hardening details.
 
 ---
-
-# Sonic Phoenix
 
 A reproducible, resumable, library pipeline for turning a chaotic folder of audio files into a clean `Artist/Album/Artist - Title.ext` library with correct ID3 tags, embedded cover art, and synchronised lyrics — then optionally pushing the result into Spotify playlists and exposing it to AI agents for on-demand playlist curation.
 
@@ -146,12 +144,12 @@ Language folders were removed. The pipeline writes Artist/Album paths and then c
 
 ### 1. Clone the repo into your music folder
 
-The zero-config layout the defaults expect is `<MUSIC_ROOT>/sonic-phoenix/`. You don't have to follow it — every path is overridable via environment variables — but it's the shortest path to running.
+The zero-config layout the defaults expect is `<MUSIC_ROOT>/ultimate-music-manager/`. You don't have to follow it — every path is overridable via environment variables — but it's the shortest path to running.
 
 ```bash
 cd /path/to/your/music      # whatever you want MUSIC_ROOT to be
-git clone https://github.com/drajb/sonic-phoenix.git
-cd sonic-phoenix
+git clone https://github.com/fkurevija/ultimate-music-manager.git
+cd ultimate-music-manager
 ```
 
 ### 2. Create a Python 3.12 virtual environment
@@ -602,22 +600,19 @@ MIT License
 
 Copyright (c) 2026 Rohit Burani
 
-## Hardening summary (this fork)
+## Hardening notes
 
-This is `fkurevija/sonic-phoenix`, a hardened fork of `drajb/sonic-phoenix` pushed as `main` on `fkurevija`. Changes vs. upstream:
+This project includes robust security hardening:
 
-- **Removed runtime `git clone`** — SKILL.md no longer instructs agents to clone at install time.
-- **Removed environment dumping** — `preflight.sh` no longer uses `printenv`; `MUSIC_ROOT` is read explicitly.
-- **Agent-neutral hook docs** — removed `.claude/settings.json` references from `SKILL.md` and `hooks/HOOK.md`.
-- **Atomic state writes** — JSON state (`catalog.json`, `shazam_final_results.json`, `final_catalog.json`) and network caches are written via temp-file + `os.replace()`.
-- **Incremental hashing** — files are re-hashed only when `mtime_ns`/`size` changed (`hash_timestamps.json`).
-- **Logged failures** — formerly silent exceptions now log to `.data/logs/pipeline.log`.
-- **Shazam retry cooldown** — failed lookups are retried only after `SHAZAM_RETRY_COOLDOWN_SECONDS` (default 3600s).
-- **Network cache** — iTunes, LrcLib and artwork responses are cached under `.data/network_cache`.
-- **Confirm guard** — destructive scripts require `--confirm` or `SONIC_PHOENIX_CONFIRM=1`.
-- **Narrowed OAuth scopes** and Spotify token cache chmodded `0o600`.
+- **No runtime git operations** — no code cloning during setup
+- **No environment dumping** — only explicit environment variables are read  
+- **Network caching** — iTunes, LrcLib, and Spotify responses cached to reduce API calls
+- **Atomic state writes** — JSON state files written via temp-file + atomic replace
+- **Logged failures** — comprehensive pipeline logging
+- **Confirm guards** — destructive operations require explicit confirmation
+- **Narrowed OAuth scopes** — Spotify token cache protected with mode 0o600
 
-Full scanner findings and per-finding fixes are in [SECURITY.md](SECURITY.md).
+See [SECURITY.md](SECURITY.md) for full details.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

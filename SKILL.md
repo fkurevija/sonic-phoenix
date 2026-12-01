@@ -21,10 +21,10 @@ metadata:
       optionalBins:
         - ffmpeg
     primaryEnv: MUSIC_ROOT
-    source: https://github.com/drajb/sonic-phoenix
+    source: https://github.com/fkurevija/ultimate-music-manager
 ---
 
-# Sonic Phoenix
+# Ultimate Music Manager
 
 A multi-phase pipeline that transforms a disorganised local music collection into a pristine, fully-tagged library sorted by `<Language>/<Artist>/<Album>/<Artist> - <Title>.<ext>`. Works with any language — Hindi, English, Japanese, Spanish, or anything else your collection contains.
 
@@ -48,12 +48,19 @@ The pipeline never deletes audio files. Suspected duplicates are moved to a stag
 | Add language classification hints | Create hint files in `config/language_hints/` |
 | Check current configuration | `python config.py` |
 
-## Security notes (sanitized fork)
+## Security notes
 
-- No runtime `git clone`: code is pinned to this fork.
-- No environment dumping: `MUSIC_ROOT` is read explicitly, never all env vars.
-- Hook docs are agent-neutral; no other-agent config files are modified.
-- Destructive utility scripts still exist and are guarded by `hooks/safety-guard.sh`; confirm before running them.
+This project prioritizes security:
+
+- **No runtime git clones** — all code is pre-cloned; setup never executes git commands
+- **No environment dumping** — only explicitly-named environment variables are read
+- **Network caching** — API responses are cached to minimize exposure
+- **Atomic state writes** — JSON files updated via temporary file + atomic rename
+- **Logged failures** — all pipeline errors are comprehensively logged
+- **Destructive operation guards** — damaging scripts require explicit confirmation
+- **Narrowed OAuth scopes** — Spotify auth requests minimum necessary permissions
+
+For detailed security analysis, see [SECURITY.md](../SECURITY.md).
 
 ## Environment Setup
 
