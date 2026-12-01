@@ -32,7 +32,7 @@ jobs:
           kill $MONITOR_PID 2>/dev/null || true
           exit $SYNTAX_EXIT
 
-  unit-hardening-1:
+  unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,119 +54,7 @@ jobs:
           done) &
           MONITOR_PID=$!
           set +e
-          pytest tests/test_hardening.py -v -k "Shazam or Consolidation"
-          SYNTAX_EXIT=$?
-          set -e
-          kill $MONITOR_PID 2>/dev/null || true
-          exit $SYNTAX_EXIT
-
-  unit-hardening-2:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-      - name: Free disk space
-        run: |
-          sudo rm -rf /opt/ghc/* /usr/share/dotnet
-      - name: Monitor resources
-        run: |
-          (while true; do
-            echo "=== $(date -u +%T) | MEM: $(free -m | awk '/Mem:/ {print $3"/"$2"MB"}') | DISK: $(df -h / | awk 'NR==2 {print $5}') ==="
-            sleep 5
-          done) &
-          MONITOR_PID=$!
-          set +e
-          pytest tests/test_hardening.py -v -k "Publish or Confirm"
-          SYNTAX_EXIT=$?
-          set -e
-          kill $MONITOR_PID 2>/dev/null || true
-          exit $SYNTAX_EXIT
-
-  unit-hardening-3:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-      - name: Free disk space
-        run: |
-          sudo rm -rf /opt/ghc/* /usr/share/dotnet
-      - name: Monitor resources
-        run: |
-          (while true; do
-            echo "=== $(date -u +%T) | MEM: $(free -m | awk '/Mem:/ {print $3"/"$2"MB"}') | DISK: $(df -h / | awk 'NR==2 {print $5}') ==="
-            sleep 5
-          done) &
-          MONITOR_PID=$!
-          set +e
-          pytest tests/test_hardening.py -v -k "Lock or Pinning or Lyrics or Backups or Extensions"
-          SYNTAX_EXIT=$?
-          set -e
-          kill $MONITOR_PID 2>/dev/null || true
-          exit $SYNTAX_EXIT
-
-  unit-hardening-4:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-      - name: Free disk space
-        run: |
-          sudo rm -rf /opt/ghc/* /usr/share/dotnet
-      - name: Monitor resources
-        run: |
-          (while true; do
-            echo "=== $(date -u +%T) | MEM: $(free -m | awk '/Mem:/ {print $3"/"$2"MB"}') | DISK: $(df -h / | awk 'NR==2 {print $5}') ==="
-            sleep 5
-          done) &
-          MONITOR_PID=$!
-          set +e
-          pytest tests/test_hardening.py -v -k "Failure or Spotify or Layout or Durable or Single or Retry"
-          SYNTAX_EXIT=$?
-          set -e
-          kill $MONITOR_PID 2>/dev/null || true
-          exit $SYNTAX_EXIT
-
-  unit-hardening-5:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-      - name: Free disk space
-        run: |
-          sudo rm -rf /opt/ghc/* /usr/share/dotnet
-      - name: Monitor resources
-        run: |
-          (while true; do
-            echo "=== $(date -u +%T) | MEM: $(free -m | awk '/Mem:/ {print $3"/"$2"MB"}') | DISK: $(df -h / | awk 'NR==2 {print $5}') ==="
-            sleep 5
-          done) &
-          MONITOR_PID=$!
-          set +e
-          pytest tests/test_hardening.py -v -k "Repair or Preflight or CI"
+          pytest tests/test_hardening.py -v -k "Shazam or Consolidation or Publish or Confirm or Lock or Pinning or Lyrics or Backups or Extensions or Failure or Spotify or Layout or Durable or Single or Retry or Repair or Preflight or CI"
           SYNTAX_EXIT=$?
           set -e
           kill $MONITOR_PID 2>/dev/null || true
