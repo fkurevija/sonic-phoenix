@@ -12,11 +12,11 @@ import pipeline_utils
 def state_path() -> Path:
     """Path of the stage ledger for the current run.
 
-    Resolves ``config.DATA_DIR`` at call time so that ``state`` is always
-    written under the active (possibly mocked) data directory instead of the
-    path captured at import time.
+    Resolves ``config.STATE_DIR`` at call time so that ``state`` is always
+    written under the active (possibly mocked) durable-state directory instead
+    of the path captured at import time.
     """
-    return config.DATA_DIR / "pipeline_state.json"
+    return config.STATE_DIR / "pipeline_state.json"
 
 
 def load() -> dict:

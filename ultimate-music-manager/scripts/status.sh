@@ -236,31 +236,31 @@ fi
 echo ""
 printf "${CYAN}Pipeline Progress:${NC}\n"
 
-check_phase() {
-    local phase="$1"
-    local file="$2"
-    local desc="$3"
-    if [ -f "$file" ]; then
+required_env_vars=(
+    "MUSIC_ROOT" "DATA_DIR" "STATE_DIR" "DUPLICATES_STAGING"
+    "SORTED_ROOT" "UNIDENTIFIED_DIR"
+)
+
+echo ""
+printf "${CYAN}Pipeline Progress:${NC}\n"
+for phase_desc in \
+    "Phase 1:Metadata extraction:metadata_catalog.json" \
+    "Phase 1:Shazam fingerprinting:shazam_final_results.json" \
+    "Phase 2:SHA-256 deduplication catalog:catalog.json" \
+    "Phase 3:Artist consolidation:consolidation_log.json" \
+    "Phase 4:Metadata enrichment:in_place_enrichment_report.json" \
+    "Phase 5:Master catalog locked:final_catalog.json" \
+    "Phase 6:Spotify authenticated:.spotify_token_cache" \
+    "Phase 6:Spotify sync:spotify_sync_state.json" \
+    "Phase 6:Spotify discovery:discovery_sync_state.json"; do
+    IFS=":" read -r phase desc file <<< "$phase_desc"
+    unset IFS
+    if [ -f "$STATE_DIR/$file" ] || [ -f "$DATA_DIR/$file" ]; then
         printf "  ${GREEN}[done]${NC}  %-10s %s\n" "$phase" "$desc"
     else
-        printf "  ${DIM}[ -- ]  %-10s %s${NC}\n" "$phase" "$desc"
+        printf "  ${DIM}[ -- ]  %-10s %s\n" "$phase" "$desc"
     fi
-}
-
-check_phase "Phase 1" "$DATA_DIR/metadata_catalog.json" "Metadata extraction"
-check_phase "Phase 1" "$DATA_DIR/shazam_final_results.json" "Shazam fingerprinting"
-check_phase "Phase 2" "$DATA_DIR/catalog.json" "SHA-256 deduplication catalog"
-
-if [ -d "$SORTED_ROOT" ] && [ "$(count_audio_files "$SORTED_ROOT")" -gt 0 ] 2>/dev/null; then
-    printf "  ${GREEN}[done]${NC}  %-10s %s\n" "Phase 2" "Library sorted"
-else
-    printf "  ${DIM}[ -- ]  %-10s %s${NC}\n" "Phase 2" "Library sorted"
-fi
-
-check_phase "Phase 4" "$DATA_DIR/enrichment_report.json" "Metadata enrichment"
-check_phase "Phase 5" "$DATA_DIR/final_catalog.json" "Master catalog locked"
-check_phase "Phase 6" "$DATA_DIR/.spotify_token_cache" "Spotify authenticated"
-check_phase "Phase 6" "$DATA_DIR/spotify_sync_state.json" "Spotify sync"
+done
 
 echo ""
 
