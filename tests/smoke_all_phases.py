@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import pytest
 
 # ---------------------------------------------------------------------------
 # Seeded library + configuration. These env vars must be set BEFORE the repo's
@@ -171,46 +174,37 @@ def dry_run_script(script: str, args: list[str]) -> bool:
     return True
 
 
-def main() -> int:
+@pytest.fixture(scope="session", autouse=True)
+def seeded_library():
+    """Seed the library once for all smoke tests."""
     _seed_library()
-    failures = 0
 
-    print(f"Smoke test — seeded library at {Path(os.environ['MUSIC_ROOT'])}\n")
-    print(f"Compiling + importing {len(ACTIVE_PHASES)} active phase scripts ...\n")
 
-    for script in ACTIVE_PHASES:
-        if not compile_and_import(script):
-            failures += 1
+@pytest.mark.parametrize("script", ACTIVE_PHASES)
+def test_phase_compiles_and_imports(script):
+    """Every active phase script compiles and imports without error."""
+    assert compile_and_import(script), f"{script} failed compile/import"
 
-    print("\nDry-running supported phases ...")
 
-    for script, args in DRY_RUN.items():
-        if args:
-            if not dry_run_script(script, args):
-                failures += 1
-        else:
-            # 05A: exercise the repair path directly (destructive by nature).
-            import importlib.util
+@pytest.mark.parametrize("script,args", list(DRY_RUN.items()))
+def test_phase_dry_run(script, args):
+    """Every dry-run-capable phase runs cleanly against the seeded library."""
+    if not args:
+        pytest.skip(f"{script} has no dry-run mode; tested separately")
+    assert dry_run_script(script, args), f"{script} dry run failed"
 
-            source = _ROOT / script
-            spec = importlib.util.spec_from_file_location(f"smoke_{script[:-3]}", source)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            broken = Path(os.environ["MUSIC_ROOT"]) / "corrupt.json"
-            try:
-                module.repair_json(broken)
-                print(f"[PASS] {script}: repair_json OK")
-            except Exception as exc:  # noqa: BLE001
-                print(f"[FAIL] {script}: repair_json error: {exc}")
-                failures += 1
 
-    print(f"\n{'=' * 50}")
-    if failures:
-        print(f"SMOKE FAILED: {failures} check(s) failed")
-        return 1
-    print("SMOKE PASSED: all active phases compile, import and run cleanly")
-    return 0
+def test_repair_json_fixes_corrupt_file():
+    """05A repair_json recovers a truncated JSON file."""
+    source = _ROOT / "05A_repair_json.py"
+    spec = importlib.util.spec_from_file_location("smoke_repair_json", source)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    broken = Path(os.environ["MUSIC_ROOT"]) / "corrupt.json"
+    assert module.repair_json(broken), "repair_json returned False"
+    data = json.loads(broken.read_text(encoding="utf-8"))
+    assert data == {"a": 1}, f"repaired content wrong: {data}"
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(pytest.main([__file__, "-v"]))
