@@ -14,13 +14,17 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import config
-import pipeline_utils
+import config  # noqa: E402
+import pipeline_utils  # noqa: E402
 from contextlib import ExitStack
 from mutagen.easyid3 import EasyID3
 spec = importlib.util.spec_from_file_location("eip", ROOT / "enrich_in_place.py")
 eip = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(eip)
+
+# seed_mp3 lives in the sibling hardening suite; import it rather than
+# duplicating the seed logic here.
+from tests.test_hardening import seed_mp3  # noqa: E402
 
 
 class HelperTests(unittest.TestCase):
@@ -47,6 +51,35 @@ class HelperTests(unittest.TestCase):
             tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="", data=b"fake-jpeg"))
             tags.save()
             self.assertTrue(eip.has_embedded_art(target))
+
+    def test_flac_cover_embed_round_trip(self):
+        from mutagen.flac import FLAC, Picture
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "song.flac"
+            # Minimal valid FLAC: fLaC + STREAMINFO block (34 bytes), no audio
+            # frames. Enough for mutagen to open it and edit tags/pictures.
+            streaminfo = bytes([
+                0x10, 0x00,  # min_blocksize 4096
+                0x10, 0x00,  # max_blocksize 4096
+                0x00, 0x00, 0x00,  # min_framesize 0
+                0x00, 0x00, 0x00,  # max_framesize 0
+                0x0A, 0xC4, 0x41, 0x3C,  # sample_rate 44100, 1 ch, 16-bit
+                0x00, 0x00, 0x00, 0x00,  # total_samples 0 (high)
+                0x00, 0x00, 0x00, 0x00,  # total_samples 0 (low)
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            ])  # MD5 (16 bytes)
+            target.write_bytes(b"fLaC" + bytes([0x80, 0x00, 0x00, 0x22]) + streaminfo)
+            audio = FLAC(target)
+            audio["artist"] = ["A"]
+            audio["title"] = ["T"]
+            audio.save()
+            self.assertFalse(eip.has_embedded_art(target))
+            eip.embed_art(target, b"fake-jpeg")
+            self.assertTrue(eip.has_embedded_art(target))
+            audio = FLAC(target)
+            self.assertEqual(len(audio.pictures), 1)
+            self.assertEqual(audio.pictures[0].data, b"fake-jpeg")
 
     def test_redaction(self):
         redacted = pipeline_utils._redact({"api_key": "secret", "artist": "X"})
@@ -84,7 +117,7 @@ class InPlaceTests(unittest.TestCase):
 
             with mock.patch.object(config, "MUSIC_ROOT", music), \
                  mock.patch.object(config, "DATA_DIR", base / ".data"), \
-                 mock.patch.object(config, "IN_PLACE_STATE", base / ".data/in_place_state.json"), \
+                 mock.patch.object(config, "IN_PLACE_STATE", base / ".state/in_place_state.json"), \
                  mock.patch.object(config, "IN_PLACE_REPORT", base / ".data/report.json"), \
                  mock.patch.object(config, "TAG_BACKUP_DIR", base / ".data/tag_backups"), \
                  mock.patch.object(sys, "argv", ["enrich_in_place.py", "--fixture", str(fixture_path),
@@ -104,7 +137,7 @@ class InPlaceTests(unittest.TestCase):
 
             with mock.patch.object(config, "MUSIC_ROOT", music), \
                  mock.patch.object(config, "DATA_DIR", base / ".data"), \
-                 mock.patch.object(config, "IN_PLACE_STATE", base / ".data/in_place_state.json"), \
+                 mock.patch.object(config, "IN_PLACE_STATE", base / ".state/in_place_state.json"), \
                  mock.patch.object(config, "IN_PLACE_REPORT", base / ".data/report.json"), \
                  mock.patch.object(config, "TAG_BACKUP_DIR", base / ".data/tag_backups"), \
                  mock.patch.object(sys, "argv", ["enrich_in_place.py", "--fixture", str(fixture_path),
@@ -133,7 +166,7 @@ class InPlaceTests(unittest.TestCase):
                 return [
                     mock.patch.object(config, "MUSIC_ROOT", music),
                     mock.patch.object(config, "DATA_DIR", base / ".data"),
-                    mock.patch.object(config, "IN_PLACE_STATE", base / ".data/state.json"),
+                    mock.patch.object(config, "IN_PLACE_STATE", base / ".state/state.json"),
                     mock.patch.object(config, "IN_PLACE_REPORT", base / ".data/report.json"),
                     mock.patch.object(config, "TAG_BACKUP_DIR", base / ".data/backups"),
                     mock.patch.object(sys, "argv", argv),
@@ -238,11 +271,69 @@ class InPlaceTests(unittest.TestCase):
         return [
             mock.patch.object(config, "MUSIC_ROOT", music),
             mock.patch.object(config, "DATA_DIR", base / ".data"),
-            mock.patch.object(config, "IN_PLACE_STATE", base / ".data/state.json"),
+            mock.patch.object(config, "IN_PLACE_STATE", base / ".state/state.json"),
             mock.patch.object(config, "IN_PLACE_REPORT", base / ".data/in_place_enrichment_report.json"),
             mock.patch.object(config, "TAG_BACKUP_DIR", base / ".data/tag_backups"),
             mock.patch.object(sys, "argv", argv),
         ]
+
+    def test_scoped_album_id_only_walks_selected_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            music = base / "Music"
+            target = music / "Artist" / "Album" / "song.mp3"
+            target.parent.mkdir(parents=True)
+            shutil.copy2(ROOT / "tests" / "fixtures" / "silence.mp3", target)
+            seed_mp3(target, artist="Artist", title="Song")
+            fp = base / "fixture.json"
+            fp.write_text(json.dumps([{"path": str(target), "artist": "Artist",
+                                       "album": "Album", "title": "Song",
+                                       "year": "2020", "track_number": "1",
+                                       "source": "Lidarr"}]))
+
+            with mock.patch.object(config, "MUSIC_ROOT", music), \
+                 mock.patch.object(config, "DATA_DIR", base / ".data"), \
+                 mock.patch.object(config, "IN_PLACE_STATE", base / ".state/state.json"), \
+                 mock.patch.object(config, "IN_PLACE_REPORT",
+                                   base / ".data/in_place_enrichment_report.json"), \
+                 mock.patch.object(config, "TAG_BACKUP_DIR", base / ".data/tag_backups"), \
+                 mock.patch.object(sys, "argv",
+                                   ["enrich_in_place.py", "--fixture", str(fp),
+                                    "--apply", "--skip-art", "--skip-lyrics",
+                                    "--album-id", "99"]):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    eip.main()
+            report = json.loads((base / ".data/in_place_enrichment_report.json").read_text())
+            self.assertEqual(report["scanned"], 1)
+            self.assertEqual(report["resumed"], 0)
+            self.assertEqual(report["skipped"], 0)
+
+    def test_lyrics_detects_existing_lrc_sidecar(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            music = base / "Music"
+            target = music / "song.mp3"
+            target.parent.mkdir(parents=True)
+            shutil.copy2(ROOT / "tests" / "fixtures" / "silence.mp3", target)
+            target.with_suffix(".lrc").write_text("[00:00] test\n", encoding="utf-8")
+            fp = base / "fixture.json"
+            fp.write_text(json.dumps([{"path": str(target), "artist": "Artist",
+                                       "album": "Album", "title": "Song",
+                                       "year": "2020", "track_number": "1",
+                                       "source": "Lidarr"}]))
+
+            with ExitStack() as stack:
+                for cm in self._env_patches(base, music, ["enrich_in_place.py",
+                                    "--fixture", str(fp), "--apply",
+                                    "--skip-art", "--lyrics", "--force"]):
+                    stack.enter_context(cm)
+                with mock.patch.object(eip, "fetch_lyrics", return_value="lyrics") as fetch:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        eip.main()
+                self.assertEqual(fetch.call_count, 0)
+            report = json.loads((base / ".data/in_place_enrichment_report.json").read_text())
+            self.assertEqual(report["lyric_changes"], [])
+            self.assertFalse(target.with_suffix(".txt").exists())
 
 
 if __name__ == "__main__":

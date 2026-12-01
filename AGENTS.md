@@ -108,5 +108,5 @@ This is the `fkurevija/sonic-phoenix` fork of `drajb/sonic-phoenix`. See `SECURI
 |---------|-------------|
 | `bash setup.sh` | Install Python via uv, create `.venv`, install `requirements.txt`, validate `.env` |
 | `bash ultimate-music-manager/scripts/preflight.sh` | Run preflight checks |
-| `uv run pytest test -q` | Run the test suite |
+| `uv run pytest tests -q` | Run the test suite |
 | `uv run ruff check .` | Run the linter |

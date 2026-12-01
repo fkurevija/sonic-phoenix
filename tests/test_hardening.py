@@ -73,7 +73,7 @@ def enrich_env(base: Path, music: Path, argv: list[str]):
         mock.patch.object(config, "MUSIC_ROOT", music),
         mock.patch.object(config, "DATA_DIR", base / ".data"),
         mock.patch.object(config, "STATE_DIR", base / ".state"),
-        mock.patch.object(config, "IN_PLACE_STATE", base / ".data/in_place_state.json"),
+        mock.patch.object(config, "IN_PLACE_STATE", base / ".state/in_place_state.json"),
         mock.patch.object(config, "IN_PLACE_REPORT", base / ".data/report.json"),
         mock.patch.object(config, "TAG_BACKUP_DIR", base / ".data/tag_backups"),
         mock.patch.object(sys, "argv", argv),
@@ -153,6 +153,7 @@ class Finding03Publish(unittest.TestCase):
         with ExitStack() as stack:
             stack.enter_context(mock.patch.object(config, "ORIGIN_MAP", origin))
             stack.enter_context(mock.patch.object(config, "PUBLISH_REPORT", report))
+            stack.enter_context(mock.patch.object(config, "STATE_DIR", base / ".state"))
             stack.enter_context(mock.patch.object(config, "DATA_DIR", base / ".data"))
             stack.enter_context(mock.patch.object(sys, "argv", argv))
             with contextlib.redirect_stdout(io.StringIO()):
@@ -166,7 +167,7 @@ class Finding03Publish(unittest.TestCase):
             home = base / "home.mp3"
             home.write_bytes(b"x" * 100)
             before = home.read_bytes()
-            report = self._run(base, ["05J_publish_to_home.py"])
+            report = self._run(base, ["05J_publish_to_home.py", "--confirm"])
             self.assertEqual(home.read_bytes(), before)
             self.assertEqual(len(report["skipped"]), 1)
             self.assertEqual(report["copied"], [])
@@ -177,9 +178,9 @@ class Finding03Publish(unittest.TestCase):
             seed_mp3(base / "src.mp3", artist="S")
             (base / "home.mp3").write_bytes(b"x" * 100)
             for _ in range(2):
-                report = self._run(base, ["05J_publish_to_home.py", "--overwrite"])
+                report = self._run(base, ["05J_publish_to_home.py", "--confirm", "--overwrite"])
                 self.assertEqual(report["failed"], [])
-            backups = list((base / ".data" / "publish_backups").glob("home*"))
+            backups = list((base / ".state" / "publish_backups").glob("home*"))
             self.assertEqual(len(backups), 2)
 
     def test_dry_run_never_backs_up(self):
@@ -187,8 +188,8 @@ class Finding03Publish(unittest.TestCase):
             base = Path(td)
             seed_mp3(base / "src.mp3", artist="S")
             (base / "home.mp3").write_bytes(b"x" * 100)
-            self._run(base, ["05J_publish_to_home.py", "--dry", "--overwrite"])
-            self.assertFalse((base / ".data" / "publish_backups").exists())
+            self._run(base, ["05J_publish_to_home.py", "--confirm", "--dry", "--overwrite"])
+            self.assertFalse((base / ".state" / "publish_backups").exists())
 
 
 class Finding04Confirm(unittest.TestCase):
@@ -211,6 +212,21 @@ class Finding04Confirm(unittest.TestCase):
                 os.environ.pop("SONIC_PHOENIX_CONFIRM", None)
                 with self.assertRaises(SystemExit):
                     repair5a.main()
+
+    def test_organize_music_refuses_without_confirm(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            music = base / "Music"
+            music.mkdir()
+            seed_mp3(music / "song.mp3", artist="S")
+            with mock.patch.object(sys, "argv", ["02D_organize_music.py"]), \
+                 mock.patch.dict(os.environ, {}, clear=False), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                os.environ.pop("SONIC_PHOENIX_CONFIRM", None)
+                with self.assertRaises(SystemExit):
+                    organize5j = load_module("sp_organize_refuse",
+                                           "02D_organize_music.py")
+                    organize5j.main()
 
 
 class Finding05Lock(unittest.TestCase):
@@ -370,7 +386,7 @@ class Finding11FailureExit(unittest.TestCase):
             self.assertEqual(caught.exception.code, 1)
             report = json.loads((base / ".data/report.json").read_text(encoding="utf-8"))
             self.assertEqual(report["stage_status"], "completed_with_failures")
-            ledger = json.loads((base / ".data/pipeline_state.json").read_text(encoding="utf-8"))
+            ledger = json.loads((base / ".state/pipeline_state.json").read_text(encoding="utf-8"))
             self.assertEqual(ledger["steps"]["enrich_in_place.py"]["status"],
                              "completed_with_failures")
 
