@@ -105,18 +105,36 @@ def urlopen_bytes_cached(req, timeout=None) -> bytes:
     return raw
 
 
-def require_confirm(script: str) -> None:
+# Mutations that write or destroy files. Dry-run flags never mutate and are
+# therefore exempt from confirmation.
+_DESTRUCTIVE_FLAGS = ("--apply", "--overwrite", "--replace", "--force",
+                      "--rm", "--delete", "--remove")
+_EXEMPT_FLAGS = ("--dry", "--dry-run", "--preview")
+
+
+def require_confirm(script: str, require_flag: bool = True) -> None:
+    """Refuse to run ``script`` unless it carries an explicit confirmation.
+
+    ``--dry``/``--dry-run``/``--preview`` always skip confirmation. Anything
+    else that writes to disk needs ``--confirm`` or ``SONIC_PHOENIX_CONFIRM=1``
+    unless ``require_flag=False`` is passed for scripts that mutate lazily
+    (currently ``05J_publish_to_home.py``: bare runs just skip, so requiring a
+    flag would break the smoke gate).
+    """
     if "--confirm" in sys.argv or os.environ.get("SONIC_PHOENIX_CONFIRM") == "1":
         return
-    # Dry-run modes never mutate the library. A plain publish run skips any
-    # destination that already exists, and --overwrite is always backed up
-    # before the replacement, so neither needs confirmation.
-    if "--dry" in sys.argv or "--overwrite" in sys.argv or len(sys.argv) == 1:
+    if any(flag in sys.argv for flag in _EXEMPT_FLAGS):
         return
-    raise SystemExit(
-        f"Refusing to run {script}: it is destructive. "
-        "Re-run with --confirm or set SONIC_PHOENIX_CONFIRM=1."
-    )
+    if any(flag in sys.argv for flag in _DESTRUCTIVE_FLAGS):
+        raise SystemExit(
+            f"Refusing to run {script}: it is destructive. "
+            "Re-run with --confirm or set SONIC_PHOENIX_CONFIRM=1."
+        )
+    if require_flag:
+        raise SystemExit(
+            f"Refusing to run {script}: it is destructive. "
+            "Re-run with --confirm or set SONIC_PHOENIX_CONFIRM=1."
+        )
 
 
 def atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -148,6 +166,7 @@ def file_lock(name: str, timeout: float = 30.0):
     path = lock_dir / f"{name}.lock"
     deadline = time.monotonic() + timeout
     fh = open(path, "a+")
+    fh.seek(0)  # append-mode opens at EOF; reset so locks are on full file
     try:
         if fcntl is not None and hasattr(fcntl, "flock"):
             # POSIX advisory lock.

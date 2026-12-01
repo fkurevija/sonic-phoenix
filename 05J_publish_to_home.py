@@ -22,6 +22,11 @@ def main() -> None:
     parser.add_argument("--dry", action="store_true")
     parser.add_argument("--overwrite", action="store_true",
                         help="Replace an existing home file (backed up first).")
+    parser.add_argument(
+        "--confirm",
+        action="store_true",
+        help="Confirm this destructive run.",
+    )
     args = parser.parse_args()
     pipeline_utils.require_confirm(__file__)
 
@@ -30,7 +35,7 @@ def main() -> None:
         print(f"[error] {config.ORIGIN_MAP} is empty. Run 02D first.")
         return
 
-    backup_dir = config.DATA_DIR / "publish_backups"
+    backup_dir = config.STATE_DIR / "publish_backups"
     report: dict = {"timestamp": time.time(), "dry": args.dry,
                     "copied": [], "skipped": [], "failed": [], "missing": []}
 
