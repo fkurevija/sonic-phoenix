@@ -289,6 +289,31 @@ SPOTIFY_SCOPES: str = (
     "user-follow-read"
 )
 
+# ---------------------------------------------------------------------------
+# Discogs (public API — optional key for higher rate limits)
+# ---------------------------------------------------------------------------
+# Create a Discogs app at https://www.discogs.com/settings/developers
+# and paste the credentials here. A user-agent string is also required.
+DISCOGS_CONSUMER_KEY: str | None = os.environ.get("DISCOGS_CONSUMER_KEY")
+DISCOGS_CONSUMER_SECRET: str | None = os.environ.get("DISCOGS_CONSUMER_SECRET")
+DISCOGS_USER_AGENT: str = os.environ.get(
+    "DISCOGS_USER_AGENT", "SonicPhoenix/1.0 (contact: fkurevija@example.com)"
+)
+
+# ---------------------------------------------------------------------------
+# Soundcloud (API client ID — optional, for track/album lookup)
+# ---------------------------------------------------------------------------
+# Register an app at https://developers.soundcloud.com/
+SOUNDCLOUD_CLIENT_ID: str | None = os.environ.get("SOUNDCLOUD_CLIENT_ID")
+
+# ---------------------------------------------------------------------------
+# Bandcamp (no official public API — optional key if using a third-party wrapper)
+# ---------------------------------------------------------------------------
+BANDCAMP_API_KEY: str | None = os.environ.get("BANDCAMP_API_KEY")
+BANDCAMP_API_URL: str = os.environ.get(
+    "BANDCAMP_API_URL", "https://api.bandcamp.com/api/v1"
+)
+
 
 # ---------------------------------------------------------------------------
 # Directories the pipeline should skip when walking MUSIC_ROOT
