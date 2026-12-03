@@ -341,6 +341,8 @@ python enrich_in_place.py --dry
 # Run the full pipeline
 python enrich_in_place.py --apply
 
+**Multi-disc albums:** Lidarr's track data includes `discNumber` and `discCount`. `--apply` now writes these as `DISCNUMBER`/`TOTALDISCS` (FLAC/OGG), `discnumber` (MP3), `disk` (MP4), and `WM/PartOfSet`/`WM/SetID` (WMA). This keeps all discs of a multi-disc album in one album folder and lets Jellyfin group them correctly instead of splitting them into separate albums.
+
 # Check pipeline status at any time
 python pipeline_state.py show
 bash ultimate-music-manager/scripts/status.sh
