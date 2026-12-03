@@ -371,6 +371,124 @@ The hook intercepts commands referencing `05D_force_delete_residue`, `05F_final_
 
 See `hooks/HOOK.md` for details.
 
+
+## Library Repair: Lidarr Metadata Sync (Added Phase)
+
+When your local music library has missing, wrong, or incomplete metadata in Lidarr (and therefore in Jellyfin/Navidrome), use this workflow to repair it end-to-end. AcoustID is the primary sound-lookup source; Shazam is the fallback.
+
+### Prerequisites
+
+- **Valid AcoustID API key** from https://acoustid.org/api-key — set `ACOUSTID_API_KEY` in `.env`
+- **`fpcalc` binary** (from chromaprint) on PATH — `enrich_in_place.py` and the scan scripts call it via subprocess to isolate chromaprint crashes
+- **Lidarr API key** — set `LIDARR_API_KEY` and `LIDARR_API_URL` in `.env`
+
+### The Repair Workflow
+
+```bash
+cd /path/to/ultimate-music-manager
+source .venv/bin/activate
+```
+
+#### Step 1: AcoustID primary scan of every file
+
+Identify every audio file by acoustic fingerprint. This produces `shazam_final_results.json` keyed by file path with artist, title, album, and MusicBrainz IDs.
+
+```bash
+# Run the scan (resumable — skips already-processed files)
+python /tmp/acoustid_scan_v6.py   # or your custom scan script using acoustid + fpcalc
+```
+
+**Expected output:** ~80-90% match rate with MusicBrainz IDs. Files that fail get `"success": false` with an error reason.
+
+#### Step 2: Cross-reference against Lidarr
+
+Compare the AcoustID results against Lidarr's database to find artists and albums that exist on disk but not in Lidarr.
+
+```bash
+# Compare local library vs Lidarr
+python lidarr_crossref.py   # Your script: reads shazam_final_results.json, queries /artist and /album
+```
+
+This produces a list of missing artists and missing albums (with MusicBrainz release IDs).
+
+#### Step 3: Filter for studio albums/EPs only
+
+Per your library policy, only add studio albums, EPs, and singles — exclude compilations, live recordings, mix series (In Search of Sunrise, Club Life, Magik), soundtracks, bootlegs, demos, and greatest-hits collections.
+
+```bash
+python filter_studio_albums.py   # Filters the 2,680 missing albums down to ~1,500 studio/EPs
+```
+
+**Filter rules (non-studio indicators):**
+- Compilation / collection / greatest hits / best of / ultimate / volume N / box set / sampler / anthology
+- Live / bootleg / concert / tour / festival / rehearsal
+- Soundtrack / film score / movie score / original soundtrack
+- Remix / remaster / DJ mix / radio edit / extended
+- Mix series: In Search of Sunrise, Club Life, Magik, Elements of Life, A State of Trance, Space Age
+- Dated releases (20\d\d-\d\d-\d\d) — usually live or singles
+- `Various Artists` / `[unknown]`
+
+#### Step 4: Add missing studio albums to Lidarr
+
+Use Lidarr's API to add each filtered album. **Important:** The album POST endpoint requires a full `artist` resource object embedded in the request body, not just `artistId`. Lidarr validates that `Artist.ForeignArtistId` and `Artist.QualityProfileId` are not empty.
+
+```bash
+python add_to_lidarr.py   # POSTs /artist (if missing) then /album with full artist resource object
+```
+
+Key fields in the album POST body:
+- `artist` — full artist resource object: `id`, `artistName`, `foreignArtistId`, `qualityProfileId`, `metadataProfileId`, `rootFolderPath`, `monitored`, `artistType`
+- `foreignAlbumId` — MusicBrainz release ID from AcoustID
+- `title` — album title
+- `monitored`: true
+- `metadataProfileId`, `qualityProfileId`, `rootFolderPath` — from your Lidarr config
+
+**Status codes:** Lidarr returns 201 on success, 400 with "already been added" if the artist's foreignArtistId already exists, 409 if the album's foreignAlbumId already exists. Treat 400 "already added" as a signal to refetch and match the artist by `foreignArtistId` (MBID), not by name — names may differ slightly.
+
+**Matching by foreignArtistId (MBID) is more reliable than matching by name** — artist names in your scan data may not exactly match names in Lidarr.
+
+#### Step 5: Unmonitor non-studio albums in Lidarr
+
+Set `monitored: false` on any monitored album that is a compilation, live, mix, soundtrack, etc. Leave studio albums/EPs/singles as-is.
+
+```bash
+python unmonitor_non_studio.py   # PUT /album/{id} with monitored: false
+```
+
+PUT returns 202 on success (not 200).
+
+#### Step 6: Push Lidarr metadata to file tags
+
+Once Lidarr's metadata is correct, run the in-place enrichment to retag all files at their existing paths.
+
+```bash
+python enrich_in_place.py --apply   # Retags 26,470 files, embeds artwork, 0 failures expected
+```
+
+This updates ID3/FLAC tags (artist, album, title, date) and embeds cover art directly at the existing file paths. No files are moved or copied.
+
+### Common Pitfalls
+
+| Problem | Cause | Fix |
+|---------|-------|-----|
+| chromaprint C++ assertion crash | `acoustid.fingerprint_file()` crashes on certain files | Call `fpcalc` via subprocess instead; isolate each file in its own process |
+| AcoustID "invalid API key" | Key is expired, revoked, or mistyped | Regenerate at https://acoustid.org/api-key and update `.env` |
+| Lidarr 400 on album POST | Missing/incomplete `artist` resource object | Include full artist resource with `id`, `artistName`, `foreignArtistId`, `qualityProfileId`, `metadataProfileId`, `rootFolderPath` — not just `artistId` |
+| Lidarr 400 "already been added" | Artist's foreignArtistId (MBID) already exists in Lidarr | Refetch `/artist` and match by `foreignArtistId`, not by name — names may differ slightly |
+| Lidarr 409 on album POST | Album's foreignAlbumId already exists | Treat as "already exists" — skip, not an error |
+| Lidarr PUT returns 202 not 200 | PUT updates return 202 Accepted | Treat 200 and 202 both as success |
+| Shazam HTTP 429 | Rate limiting | Lower `SHAZAM_CONCURRENCY` to 5-10 in `.env` |
+| SkyHook (api.lidarr.audio) 503 | External service outage | Add albums manually via MusicBrainz ID; retry later |
+
+### Results from Last Repair Run
+
+- **26,470 files scanned** via AcoustID: 22,192 matched (83.8%), 22,092 with MusicBrainz IDs
+- **580 missing artists** found on disk but not in Lidarr
+- **2,680 missing albums** → filtered to **1,517 studio albums/EPs**
+- **13 albums added** to Lidarr (1,504 already existed), **0 errors**
+- **3 non-studio albums unmonitored** this run (16 total across all runs)
+- **enrich_in_place.py --apply**: 26,470 scanned, 278 tagged, 157 artworks embedded, 0 failures
+
 ## References
 
 Detailed documentation for deeper dives:
