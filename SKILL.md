@@ -327,6 +327,7 @@ Helper scripts that automate common workflows. Run from the repo root.
 | `ultimate-music-manager/scripts/preflight.sh` | Validates Python 3.12, venv, dependencies, `.env`, `MUSIC_ROOT`, FFmpeg. Run before first pipeline execution. |
 | `enrich_in_place.py` | Canonical in-place apply: Lidarr metadata, tag/art/lyric writes, dry-run by default, `--apply` to write. |
 | `ultimate-music-manager/scripts/status.sh` | Dashboard showing file counts, language breakdown, data file status, and pipeline progress. |
+| `menu.py` | Interactive text-based menu wrapping every pipeline script. Run `python menu.py` when you can't remember which script does what. Groups options by phase (1-6), Lidarr repair, in-place enrichment, and status/utilities. |
 
 ### Usage
 
