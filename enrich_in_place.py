@@ -206,7 +206,7 @@ def acoustid_lookup(path: Path) -> dict | None:
     except ImportError:
         return None
     try:
-        duration, fingerprint = acoustid.fingerprint_file(str(path))
+        duration, fingerprint = acoustid.fingerprint_file(str(path), force_fpcalc=True)
         response = acoustid.lookup(
             config.ACOUSTID_API_KEY, fingerprint, duration,
             meta=["recordings", "releases", "artists"],
