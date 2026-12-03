@@ -185,6 +185,8 @@ def build_lidarr_map(api_key: str, artist_id: int | None, album_id: int | None) 
                 "album": album.get("title") or "Unknown Album",
                 "title": track.get("title") or Path(tf.get("path", "")).stem,
                 "track_number": str(track.get("trackNumber") or ""),
+                "disc_number": str(track.get("discNumber") or ""),
+                "total_discs": str(track.get("discCount") or ""),
                 "year": year,
                 "cover_url": cover,
                 "source": "Lidarr",
@@ -204,7 +206,7 @@ def acoustid_lookup(path: Path) -> dict | None:
     except ImportError:
         return None
     try:
-        duration, fingerprint = acoustid.fingerprint_file(str(path))
+        duration, fingerprint = acoustid.fingerprint_file(str(path), force_fpcalc=True)
         response = acoustid.lookup(
             config.ACOUSTID_API_KEY, fingerprint, duration,
             meta=["recordings", "releases", "artists"],
@@ -270,6 +272,8 @@ def write_text_tags(path: Path, meta: dict) -> None:
     album = meta.get("album") or "Unknown Album"
     year = str(meta.get("year") or "")
     track = str(meta.get("track_number") or "")
+    disc = str(meta.get("disc_number") or "")
+    total_discs = str(meta.get("total_discs") or "")
     if suffix == ".mp3":
         audio = EasyID3(str(path))
         audio["artist"] = artist
@@ -279,6 +283,10 @@ def write_text_tags(path: Path, meta: dict) -> None:
             audio["date"] = year
         if track:
             audio["tracknumber"] = track
+        if disc:
+            audio["discnumber"] = disc
+        if total_discs:
+            audio["discsubtitle"] = total_discs  # EasyID3 doesn't have a direct total-discs field; store in discsubtitle
         audio.save()
     elif suffix == ".flac":
         audio = FLAC(str(path))
@@ -289,6 +297,10 @@ def write_text_tags(path: Path, meta: dict) -> None:
             audio["date"] = [year]
         if track:
             audio["tracknumber"] = [track]
+        if disc:
+            audio["DISCNUMBER"] = [disc]
+        if total_discs:
+            audio["TOTALDISCS"] = [total_discs]
         audio.save()
     elif suffix in (".m4a", ".mp4"):
         audio = MP4(str(path))
@@ -304,6 +316,13 @@ def write_text_tags(path: Path, meta: dict) -> None:
                 tt = None
             if tt:
                 audio["trkn"] = [(tt, 0)]
+        if disc or total_discs:
+            try:
+                dd = int(disc) if disc else 0
+                td = int(total_discs) if total_discs else 0
+                audio["disk"] = [(dd, td)]
+            except ValueError:
+                pass
         audio.save()
 
     elif suffix == ".ogg":
@@ -315,8 +334,11 @@ def write_text_tags(path: Path, meta: dict) -> None:
             audio["date"] = [year]
         if track:
             audio["tracknumber"] = [track]
+        if disc:
+            audio["DISCNUMBER"] = [disc]
+        if total_discs:
+            audio["TOTALDISCS"] = [total_discs]
         audio.save()
-
 
     elif suffix == ".wma":
         audio = mutagen.asf.ASF(str(path))
@@ -328,6 +350,10 @@ def write_text_tags(path: Path, meta: dict) -> None:
             audio["WM/OriginalReleaseYear"] = year
         if track:
             audio["WM/TrackNumber"] = track
+        if disc:
+            audio["WM/PartOfSet"] = disc
+        if total_discs:
+            audio["WM/SetID"] = total_discs
         audio.save()
 
 def has_embedded_art(path: Path) -> bool:
@@ -592,6 +618,8 @@ def main() -> None:
             "album": meta.get("album") or "Unknown Album",
             "date": str(meta.get("year") or ""),
             "tracknumber": str(meta.get("track_number") or ""),
+            "discnumber": str(meta.get("disc_number") or ""),
+            "totaldiscs": str(meta.get("total_discs") or ""),
         }
         if review is not None:
             for key, value in review["overrides"].get(str(path), {}).items():
@@ -687,6 +715,8 @@ def main() -> None:
                         "artist": desired["artist"], "title": desired["title"],
                         "album": desired["album"], "year": desired["date"],
                         "track_number": desired["tracknumber"],
+                        "disc_number": desired.get("discnumber", ""),
+                        "total_discs": desired.get("totaldiscs", ""),
                     })
                     tag_write_attempted = True
                     write_text_tags(path, write_meta)
