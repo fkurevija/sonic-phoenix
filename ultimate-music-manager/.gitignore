@@ -1,0 +1,48 @@
+# Sonic Phoenix: Local Environment & Data Exclusion
+
+# 1. Environment
+.venv*/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# 2. Archives (Protect large binaries)
+*.zip
+*.7z
+*.rar
+ffmpeg/
+
+# 3. Data & Result Catalogs
+# We ignore these by default to prevent leaking personal library data
+.data/
+*.log
+*.json
+mismatch_report.json
+catalog.json
+
+# Re-include the language hint configuration files. These are part of
+# the repo and MUST be committed; the blanket *.json above would
+# otherwise hide them.
+!config/
+!config/**/*.json
+!config/**/*.md
+
+# Re-include the ClawHub skill bundle.
+!ultimate-music-manager/
+!ultimate-music-manager/**/*.json
+!ultimate-music-manager/**/*.md
+
+# Environment files — never commit real credentials
+.env
+.env.*
+!.env.example
+
+# 4. Workspace Staging
+Duplicates_Staging/
+Unidentified/
+
+# 5. OS Junk
+Thumbs.db
+desktop.ini
+.DS_Store
