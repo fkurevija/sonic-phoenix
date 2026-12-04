@@ -86,10 +86,8 @@ _LOG = pipeline_utils.configure_logging("enrich")
 ITUNES_URL = "https://itunes.apple.com/search"
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
 
-USER_AGENT = (
-    "iTunes/12.12.9 (Windows; Microsoft Windows 10 x64) AppleWebKit/603.1.30"
-)
-LRCLIB_USER_AGENT = "sonic-phoenix/4I (https://github.com/your-fork/sonic-phoenix)"
+USER_AGENT = config.ITUNES_USER_AGENT
+LRCLIB_USER_AGENT = config.LRCLIB_USER_AGENT
 
 # Shared rate limiters so Blissful and ultimate-music-manager
 # don't hammer the same services simultaneously.

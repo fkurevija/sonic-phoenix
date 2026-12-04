@@ -300,6 +300,26 @@ DISCOGS_USER_AGENT: str = os.environ.get(
     "DISCOGS_USER_AGENT", "ultimate-music-manager/1.0 (contact: your-email@example.com)"
 )
 
+# General application user agent.
+APP_USER_AGENT: str = os.environ.get(
+    "APP_USER_AGENT", "ultimate-music-manager/1.0 (contact: your-email@example.com)"
+)
+
+# MusicBrainz user agent — required by MusicBrainz API policy.
+MUSICBRAINZ_USER_AGENT: str = os.environ.get(
+    "MUSICBRAINZ_USER_AGENT", "ultimate-music-manager/1.0 (contact: your-email@example.com)"
+)
+
+# LrcLib user agent.
+LRCLIB_USER_AGENT: str = os.environ.get(
+    "LRCLIB_USER_AGENT", "ultimate-music-manager/1.0 (contact: your-email@example.com)"
+)
+
+# iTunes user agent.
+ITUNES_USER_AGENT: str = os.environ.get(
+    "ITUNES_USER_AGENT", "ultimate-music-manager/1.0 (contact: your-email@example.com)"
+)
+
 # ---------------------------------------------------------------------------
 # Soundcloud (API client ID — optional, for track/album lookup)
 # ---------------------------------------------------------------------------

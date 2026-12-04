@@ -10,7 +10,9 @@ ctx = ssl.create_default_context()
 ctx.check_hostname = False
 ctx.verify_mode = ssl.CERT_NONE
 
-UA = {'User-Agent': 'ultimate-music-manager/1.0 (contact: fkurevija@gmail.com)'}
+import config
+
+UA = {'User-Agent': config.MUSICBRAINZ_USER_AGENT}
 
 studio = json.load(open('/tmp/studio_matches_to_add.json'))
 existing = json.load(open('/tmp/artist_mbids.json'))

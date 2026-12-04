@@ -13,7 +13,9 @@ ctx = ssl.create_default_context()
 ctx.check_hostname = False
 ctx.verify_mode = ssl.CERT_NONE
 
-UA = {'User-Agent': 'ultimate-music-manager/1.0 (contact: fkurevija@gmail.com)'}
+import config
+
+UA = {'User-Agent': config.MUSICBRAINZ_USER_AGENT}
 MB_BASE = "https://musicbrainz.org/ws/2/release/"
 KEY = "62db651bc4b141e5ab3cd1440920c98f"
 LID = "http://localhost:8686/api/v1"

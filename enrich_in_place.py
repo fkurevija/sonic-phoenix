@@ -35,7 +35,7 @@ import pipeline_utils
 import pipeline_state
 
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
-USER_AGENT = "ultimate-music-manager/1.0 (contact: fkurevija@gmail.com)"
+USER_AGENT = config.APP_USER_AGENT
 CONTAINER_PREFIX = "/media/Music/"
 
 
@@ -465,7 +465,7 @@ def fetch_cover(meta: dict) -> bytes | None:
 def _fetch_lyrics_once(artist: str, title: str) -> str | None:
     params = urllib.parse.urlencode({"artist_name": artist, "track_name": title})
     req = urllib.request.Request(
-        f"{LRCLIB_SEARCH_URL}?{params}", headers={"User-Agent": USER_AGENT}
+        f"{LRCLIB_SEARCH_URL}?{params}", headers={"User-Agent": config.LRCLIB_USER_AGENT}
     )
     try:
         from urllib.parse import urlparse

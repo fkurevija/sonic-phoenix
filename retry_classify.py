@@ -9,7 +9,9 @@ ctx = ssl.create_default_context()
 ctx.check_hostname = False
 ctx.verify_mode = ssl.CERT_NONE
 
-UA = {'User-Agent': 'ultimate-music-manager/1.0 (contact: fkurevija@gmail.com)'}
+import config
+
+UA = {'User-Agent': config.MUSICBRAINZ_USER_AGENT}
 MB_BASE = "https://musicbrainz.org/ws/2/release/"
 
 def mb_get(url, retries=5):
