@@ -110,3 +110,12 @@ This is the `fkurevija/sonic-phoenix` fork of `drajb/sonic-phoenix`. See `SECURI
 | `bash ultimate-music-manager/scripts/preflight.sh` | Run preflight checks |
 | `uv run pytest tests -q` | Run the test suite |
 | `uv run ruff check .` | Run the linter |
+
+---
+
+## 8. Forbidden
+
+- Editing `.env` files, real configuration files, or credentials.
+- Committing secret/key values, `.env` files, real configuration files, or credentials. Use sample/template files (`.env.sample`, `config.sample.yaml`, etc.) instead.
+- Blindly guessing root causes without checking logs or tests.
+- Pushing to a remote repository without explicit approval.
