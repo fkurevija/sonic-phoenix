@@ -119,5 +119,6 @@ This is the `fkurevija/sonic-phoenix` fork of `drajb/sonic-phoenix`. See `SECURI
 - Committing secret/key values, `.env` files, real configuration files, or credentials. Use sample/template files (`.env.sample`, `config.sample.yaml`, etc.) instead.
 - Before committing, gitignore any new secret or live config file (`.env`, `config.json`, API keys, tokens). Never commit real credentials — use `.env.example` / `config.sample.yaml` templates instead.
 - Use dummy/placeholder values for user-agent contact strings and other identifying info in committed config defaults. Real contact info belongs in `.env`, never in source.
+- Never hard-code user agents, local directories, user secrets, API keys, or other per-deployment values. Store them in `.env` and read at application load or at time of use.
 - Blindly guessing root causes without checking logs or tests.
 - Pushing to a remote repository without explicit approval.
