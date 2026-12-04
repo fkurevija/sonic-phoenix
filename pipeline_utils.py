@@ -3,6 +3,20 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import hashlib
+import json
+import logging
+import os
+import random
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections import Counter
+from pathlib import Path
+
 try:
     import fcntl
 except ImportError:
@@ -12,17 +26,6 @@ try:
     import msvcrt  # may not exist on Linux — set to None if unavailable
 except ImportError:
     msvcrt = None
-import hashlib
-import json
-import logging
-import os
-import random
-import sys
-import tempfile
-import time
-import urllib.request
-from collections import Counter
-from pathlib import Path
 
 import config
 
@@ -276,6 +279,219 @@ class CircuitBreaker:
         failures = int(state.get("failures", 0)) + 1
         opened = time.time() if failures >= self.threshold else 0.0
         self._write({"failures": failures, "opened_at": opened})
+
+
+# ---------------------------------------------------------------------------
+# Thread-safe per-host rate limiter + global circuit breaker
+# ---------------------------------------------------------------------------
+
+_HOST_MIN_INTERVALS: dict[str, float] = {
+    # Strictly under 1 req/sec per MusicBrainz API policy.
+    "musicbrainz.org": 1.15,
+    # AcoustID allows ~3 req/sec; 0.40s spacing keeps us safely under.
+    "api.acoustid.org": 0.40,
+    # Cover Art Archive / archive.org — conservative spacing.
+    "coverartarchive.org": 0.50,
+    "archive.org": 0.50,
+    # Apple iTunes — roughly 20 req/min => 3.0s spacing; add headroom.
+    "apple.com": 3.10,
+    # LrcLib — generous allowance.
+    "lrclib.net": 0.25,
+}
+
+
+class PerHostRateLimiter:
+    """Thread-safe per-host rate limiter with a global circuit breaker on 503/429.
+
+    Coordinates outbound HTTP requests across all worker threads so that each
+    external domain enforces a minimum interval between request *starts*.
+    When any thread receives an HTTP 503 or 429 (or honors a Retry-After
+    header), that host's circuit trips and *all* threads pause together.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        # host -> monotonic timestamp when the next request may start
+        self._next_allowed: dict[str, float] = {}
+        # host -> monotonic timestamp when the circuit breaker closes
+        self._circuit_open_until: dict[str, float] = {}
+
+    def min_interval(self, host: str) -> float:
+        return _HOST_MIN_INTERVALS.get(host, 0.0)
+
+    def acquire(self, host: str) -> None:
+        """Block until it is OK to start a request to ``host``.
+
+        Must be called *before* the request is sent. Call ``record_response``
+        afterwards (on success or failure) to update host state.
+        """
+        min_interval = self.min_interval(host)
+        with self._lock:
+            while True:
+                now = time.monotonic()
+
+                # Circuit breaker: if open, all threads wait.
+                circuit_until = self._circuit_open_until.get(host, 0.0)
+                if now < circuit_until:
+                    wait_until = max(circuit_until, self._next_allowed.get(host, 0.0))
+                    self._lock.release()
+                    try:
+                        time.sleep(min(0.5, max(0.01, wait_until - now)))
+                    finally:
+                        self._lock.acquire()
+                    continue
+
+                # Per-host spacing: wait until next_allowed has passed.
+                next_allowed = self._next_allowed.get(host, 0.0)
+                if now < next_allowed:
+                    wait_time = next_allowed - now
+                    self._lock.release()
+                    try:
+                        time.sleep(min(0.5, wait_time))
+                    finally:
+                        self._lock.acquire()
+                    continue
+
+                # Reserve the slot: record when this request starts + interval.
+                self._next_allowed[host] = now + min_interval
+                return
+
+    def record_response(
+        self,
+        host: str,
+        status_code: int,
+        retry_after: float | None = None,
+    ) -> None:
+        """Record an HTTP response for ``host``.
+
+        Trips the circuit breaker on 503/429 (or Retry-After) so all threads
+        pause together instead of piling onto the throttled service.
+        """
+        if status_code in (429, 503) or retry_after:
+            backoff = retry_after if retry_after and retry_after > 0 else 30.0
+            with self._lock:
+                self._circuit_open_until[host] = time.monotonic() + backoff
+
+    def record_success(self, host: str) -> None:
+        """Clear the circuit breaker for ``host`` after a successful response."""
+        with self._lock:
+            self._circuit_open_until.pop(host, None)
+
+
+# Global singleton shared across all threads in the process.
+_rate_limiter = PerHostRateLimiter()
+
+
+def rate_limited_urlopen(
+    req: urllib.request.Request,
+    timeout: float | None = None,
+    *,
+    host: str | None = None,
+):
+    """Open a URL through the per-host rate limiter with circuit breaker.
+
+    Wraps ``urllib.request.urlopen``: acquires the rate-limiter slot before
+    sending, records success/failure afterwards. On HTTP 503/429, advances
+    the host's circuit-breaker timestamp so all threads back off together.
+    """
+    if host is None:
+        from urllib.parse import urlparse
+
+        url = getattr(req, "full_url", str(req))
+        host = urlparse(url).hostname or ""
+
+    _rate_limiter.acquire(host)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            _rate_limiter.record_success(host)
+            return response
+    except urllib.error.HTTPError as exc:
+        retry_after: float | None = None
+        if exc.headers:
+            ra = exc.headers.get("Retry-After")
+            if ra:
+                try:
+                    retry_after = float(ra)
+                except ValueError:
+                    retry_after = None
+        _rate_limiter.record_response(host, exc.code, retry_after)
+        raise
+
+
+def rate_limited_retry_with_backoff(
+    fn,
+    *,
+    host: str,
+    attempts: int = 2,
+    base_delay: float = 15.0,
+    max_delay: float = 30.0,
+):
+    """Retry ``fn`` with exponential backoff, rate-limit aware.
+
+    Caps at ``attempts`` (default 2) with backoff ``15s`` then ``30s`` on
+    HTTP 503/429. Fails fast (re-raises) if the host continues returning
+    503/429, so we do not trigger a prolonged IP ban. Other exceptions are
+    retried normally but still respect the rate limiter via ``fn`` (which
+    should call ``rate_limited_urlopen``).
+    """
+    last: Exception | None = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            return fn()
+        except urllib.error.HTTPError as exc:
+            last = exc
+            if exc.code in (429, 503):
+                if attempt >= attempts:
+                    raise
+                # Circuit breaker already tripped inside rate_limited_urlopen;
+                # back off before the next attempt.
+                delay = min(max_delay, base_delay * (2 ** (attempt - 1)))
+                time.sleep(delay)
+                continue
+            raise
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if attempt >= attempts:
+                break
+            delay = min(max_delay, base_delay * (2 ** (attempt - 1)))
+            delay *= 0.75 + random.random() * 0.5
+            time.sleep(delay)
+    raise last
+
+
+def cache_api_response(cache_dir: Path, key: str, data, is_json: bool = True) -> None:
+    """Atomically cache an API response to disk so resumed runs never re-query."""
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    suffix = ".json" if is_json else ".bin"
+    path = cache_dir / f"{digest}{suffix}"
+    if is_json:
+        if not isinstance(data, str):
+            data = json.dumps(data, indent=4)
+        atomic_write_text(path, data)
+    else:
+        if not isinstance(data, bytes):
+            data = str(data).encode("utf-8")
+        atomic_write_bytes(path, data)
+
+
+def read_cached_api_response(cache_dir: Path, key: str, is_json: bool = True):
+    """Read a cached API response from disk, or None if not cached."""
+    import json as _json
+
+    cache_dir = Path(cache_dir)
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    suffix = ".json" if is_json else ".bin"
+    path = cache_dir / f"{digest}{suffix}"
+    if not path.exists():
+        return None
+    try:
+        if is_json:
+            return _json.loads(path.read_text(encoding="utf-8"))
+        return path.read_bytes()
+    except (OSError, _json.JSONDecodeError):
+        return None
 
 
 def metrics_summary() -> dict:

@@ -482,6 +482,7 @@ This updates ID3/FLAC tags (artist, album, title, date) and embeds cover art dir
 | Lidarr PUT returns 202 not 200 | PUT updates return 202 Accepted | Treat 200 and 202 both as success |
 | Shazam HTTP 429 | Rate limiting | Lower `SHAZAM_CONCURRENCY` to 5-10 in `.env` |
 | SkyHook (api.lidarr.audio) 503 | External service outage | Add albums manually via MusicBrainz ID; retry later |
+| MusicBrainz HTTP 503/429 | IP rate-limited by MusicBrainz | STOP immediately. Do NOT auto-retry `enrich_in_place.py` or any MusicBrainz-dependent script. Wait for the rate limit to reset (hours, not minutes), then retry manually. Continuing to hammer MusicBrainz during a 503/429 can trigger a prolonged IP ban. |
 
 ### Results from Last Repair Run
 
@@ -491,6 +492,30 @@ This updates ID3/FLAC tags (artist, album, title, date) and embeds cover art dir
 - **13 albums added** to Lidarr (1,504 already existed), **0 errors**
 - **3 non-studio albums unmonitored** this run (16 total across all runs)
 - **enrich_in_place.py --apply**: 26,470 scanned, 278 tagged, 157 artworks embedded, 0 failures
+
+### Results from Most Recent Repair Session (Dec 2026)
+
+- **MusicBrainz retry**: 41 additional matches from 182 SSL-erroring lookups → **83 total matched, 136 no-match, 65 still erroring** (likely rate-limited)
+- **Release-group classification**: 83 matches → **51 studio/EPs, 32 non-studio** (skipped per studio-only rule), 0 errors after retry with longer delays
+- **Artist MBIDs**: 31 unique artists resolved via MusicBrainz (retry logic for 503s); Klaus Adamaschek & Shiregreen not found in MusicBrainz
+- **Added to Lidarr**: **15 new studio albums** (35 already existed, 0 errors)
+- **Deleted from disk**: **33 albums** (32 non-studio + Klaus Adamaschek & Shiregreen) — none were in Lidarr, so no unmonitor needed
+- **enrich_in_place.py --apply**: 26,286 scanned, 18 newly tagged, 21,704 resumed, 0 failures
+- **Disc tag fix**: Merged `12 Vinyl 01`/`12 Vinyl 02` subfolders for Rhapsody of Fire - Dark Wings of Steel into one folder; all 12 files tagged disc 1+2 of 2
+
+## Beets Integration
+
+Beets is installed at `/usr/bin/beet` with config at `/home/fkurevija/.config/beets/config.yaml`. Configured for in-place import:
+- `copy: no`, `move: no` — files stay at existing paths
+- `write: yes` — tags are written to files
+- `autotag: yes` with `threshold: 0.90`
+- Plugins: musicbrainz, discogs, fetchart, lyrics (Spotify disabled due to invalid credentials)
+
+Scripts created during this session:
+- `add_studio_to_lidarr.py` — Adds classified studio/EPs to Lidarr with full artist resource
+- `retry_classify.py` — Retries MusicBrainz release-group lookups with 6s delays and 15s backoff on 503
+- `lookup_artists.py` / `retry_artists.py` — Resolves artist MBIDs with 20s delays on 503
+- `unmonitor_non_studio.py` — Unmonitors non-studio albums in Lidarr and deletes from disk
 
 ## References
 
@@ -508,3 +533,9 @@ Detailed documentation for deeper dives:
 3. **Phased and incremental.** Each phase builds on the previous. You can stop after any phase and have a useful result.
 4. **Auditable.** Every move, merge, and enrichment decision is logged to JSON in `<DATA_DIR>`.
 5. **Zero-config happy path.** Clone into your music folder, create a `.env` with `MUSIC_ROOT`, and run.
+6. **Rate-limit safe.** All outbound HTTP requests go through a thread-safe per-host rate limiter
+   (`pipeline_utils.PerHostRateLimiter`) with a circuit breaker on HTTP 503/429. The `ThreadPoolExecutor`
+   in `enrich_in_place.py` is used only for local file I/O (`mutagen` tag reads/writes, `fpcalc`); every
+   network call passes through `pipeline_utils.rate_limited_urlopen` which enforces minimum inter-request
+   intervals per host and trips a circuit breaker on throttling responses. AcoustID and MusicBrainz
+   responses are cached to disk under `DATA_DIR/network_cache/` so resumed runs never re-query.

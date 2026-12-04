@@ -35,7 +35,7 @@ import pipeline_utils
 import pipeline_state
 
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
-USER_AGENT = "sonic-phoenix/in-place (https://github.com/fkurevija/sonic-phoenix)"
+USER_AGENT = "ultimate-music-manager/1.0 (contact: fkurevija@gmail.com)"
 CONTAINER_PREFIX = "/media/Music/"
 
 
@@ -69,7 +69,7 @@ def get_api_key() -> str | None:
 def api_get(path: str, api_key: str) -> object:
     url = f"{config.LIDARR_API_URL.rstrip('/')}{path}"
     req = urllib.request.Request(url, headers={"X-Api-Key": api_key, "User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=config.NETWORK_TIMEOUT_SECONDS) as resp:
+    with pipeline_utils.rate_limited_urlopen(req, timeout=config.NETWORK_TIMEOUT_SECONDS) as resp:
         return json.load(resp)
 
 
@@ -207,24 +207,46 @@ def acoustid_lookup(path: Path) -> dict | None:
         return None
     try:
         duration, fingerprint = acoustid.fingerprint_file(str(path), force_fpcalc=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[warn] AcoustID fingerprint failed for {path.name}: {exc}")
+        return None
+
+    # Disk cache: never re-query AcoustID for a fingerprint we've already checked.
+    cache_key = f"acoustid:{fingerprint}"
+    cached = pipeline_utils.read_cached_api_response(
+        config.NETWORK_CACHE_DIR, cache_key, is_json=True
+    )
+    if cached is not None:
+        return cached
+
+    try:
         response = acoustid.lookup(
             config.ACOUSTID_API_KEY, fingerprint, duration,
             meta=["recordings", "releases", "artists"],
         )
         results = response.get("results") or []
         if not results:
+            pipeline_utils.cache_api_response(
+                config.NETWORK_CACHE_DIR, cache_key, {}, is_json=True
+            )
             return None
         best = max(results, key=lambda r: r.get("score", 0) or 0)
         rec = (best.get("recordings") or [None])[0]
         if not rec:
+            pipeline_utils.cache_api_response(
+                config.NETWORK_CACHE_DIR, cache_key, {}, is_json=True
+            )
             return None
         artists = rec.get("artists") or []
         artist = artists[0].get("name") if artists else None
         title = rec.get("title")
         if not artist or not title:
+            pipeline_utils.cache_api_response(
+                config.NETWORK_CACHE_DIR, cache_key, {}, is_json=True
+            )
             return None
         releases = rec.get("releases") or []
-        return {
+        result = {
             "artist": artist,
             "title": title,
             "album": (releases[0].get("title") if releases else None) or "Unknown Album",
@@ -233,6 +255,10 @@ def acoustid_lookup(path: Path) -> dict | None:
             "cover_url": None,
             "source": "AcoustID",
         }
+        pipeline_utils.cache_api_response(
+            config.NETWORK_CACHE_DIR, cache_key, result, is_json=True
+        )
+        return result
     except Exception as exc:  # noqa: BLE001
         print(f"[warn] AcoustID failed for {path.name}: {exc}")
         return None
@@ -405,8 +431,12 @@ def _fetch_cover_once(meta: dict) -> bytes | None:
     if cache.exists():
         return cache.read_bytes()
     try:
+        from urllib.parse import urlparse
+        cover_host = urlparse(url).hostname or ""
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=config.NETWORK_TIMEOUT_SECONDS) as resp:
+        with pipeline_utils.rate_limited_urlopen(
+            req, timeout=config.NETWORK_TIMEOUT_SECONDS, host=cover_host
+        ) as resp:
             data = resp.read()
         if len(data) < 1024:
             return None
@@ -419,8 +449,16 @@ def _fetch_cover_once(meta: dict) -> bytes | None:
 
 
 def fetch_cover(meta: dict) -> bytes | None:
-    return pipeline_utils.retry_with_backoff(
-        lambda: _fetch_cover_once(meta), attempts=1, base_delay=1.0
+    from urllib.parse import urlparse
+
+    url = meta.get("cover_url") or ""
+    cover_host = urlparse(url).hostname or "" if url else ""
+    return pipeline_utils.rate_limited_retry_with_backoff(
+        lambda: _fetch_cover_once(meta),
+        host=cover_host,
+        attempts=2,
+        base_delay=15.0,
+        max_delay=30.0,
     )
 
 
@@ -430,7 +468,11 @@ def _fetch_lyrics_once(artist: str, title: str) -> str | None:
         f"{LRCLIB_SEARCH_URL}?{params}", headers={"User-Agent": USER_AGENT}
     )
     try:
-        with urllib.request.urlopen(req, timeout=config.NETWORK_TIMEOUT_SECONDS) as resp:
+        from urllib.parse import urlparse
+        lrclib_host = urlparse(LRCLIB_SEARCH_URL).hostname or ""
+        with pipeline_utils.rate_limited_urlopen(
+            req, timeout=config.NETWORK_TIMEOUT_SECONDS, host=lrclib_host
+        ) as resp:
             results = json.load(resp)
         for item in results if isinstance(results, list) else []:
             if close_enough(item.get("artistName", ""), artist) and close_enough(item.get("trackName", ""), title):
@@ -441,8 +483,12 @@ def _fetch_lyrics_once(artist: str, title: str) -> str | None:
 
 
 def fetch_lyrics(artist: str, title: str) -> str | None:
-    return pipeline_utils.retry_with_backoff(
-        lambda: _fetch_lyrics_once(artist, title), attempts=2, base_delay=1.0
+    return pipeline_utils.rate_limited_retry_with_backoff(
+        lambda: _fetch_lyrics_once(artist, title),
+        host="lrclib.net",
+        attempts=2,
+        base_delay=15.0,
+        max_delay=30.0,
     )
 
 
