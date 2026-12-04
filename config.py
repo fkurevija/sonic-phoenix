@@ -297,7 +297,7 @@ SPOTIFY_SCOPES: str = (
 DISCOGS_CONSUMER_KEY: str | None = os.environ.get("DISCOGS_CONSUMER_KEY")
 DISCOGS_CONSUMER_SECRET: str | None = os.environ.get("DISCOGS_CONSUMER_SECRET")
 DISCOGS_USER_AGENT: str = os.environ.get(
-    "DISCOGS_USER_AGENT", "ultimate-music-manager/1.0 (contact: fkurevija@gmail.com)"
+    "DISCOGS_USER_AGENT", "ultimate-music-manager/1.0 (contact: your-email@example.com)"
 )
 
 # ---------------------------------------------------------------------------
