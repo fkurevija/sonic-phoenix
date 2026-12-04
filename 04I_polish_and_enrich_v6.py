@@ -71,6 +71,8 @@ import urllib.request
 from itertools import cycle
 from pathlib import Path
 
+from shared_rate_limiter import SharedRateLimiter
+
 from mutagen.easyid3 import EasyID3
 from mutagen.flac import FLAC
 from mutagen.id3 import APIC, ID3, ID3NoHeaderError
@@ -88,6 +90,11 @@ USER_AGENT = (
     "iTunes/12.12.9 (Windows; Microsoft Windows 10 x64) AppleWebKit/603.1.30"
 )
 LRCLIB_USER_AGENT = "sonic-phoenix/4I (https://github.com/your-fork/sonic-phoenix)"
+
+# Shared rate limiters so Blissful and ultimate-music-manager
+# don't hammer the same services simultaneously.
+_ITUNES_LIMITER = SharedRateLimiter()
+_LRCLIB_LIMITER = SharedRateLimiter()
 
 JUNK_PATTERNS = [
     r"(www\.)?[a-zA-Z0-9-]+\.(com|net|org|pk|in|me|biz|info|co|uk|cc|us)(\.[a-zA-Z]{2})?",
@@ -240,6 +247,7 @@ _country_cycle = _country_iter()
 
 def fetch_official(artist: str, title: str) -> dict | None:
     """Query iTunes with country rotation, retries, and the strict matcher."""
+    _ITUNES_LIMITER.acquire("itunes.apple.com")
     for query in get_search_queries(artist, title):
         if len(query) < 2:
             continue
@@ -261,6 +269,7 @@ def fetch_official(artist: str, title: str) -> dict | None:
                 data = pipeline_utils.urlopen_json_cached(
                     req, timeout=config.NETWORK_TIMEOUT_SECONDS
                 )
+                _ITUNES_LIMITER.record_request("itunes.apple.com")
                 for res in data.get("results", []):
                     if is_match(
                         artist, title,
@@ -279,6 +288,7 @@ def fetch_official(artist: str, title: str) -> dict | None:
                 break  # query exhausted with no match — try the next query
             except urllib.error.HTTPError as exc:
                 if exc.code in (403, 429):
+                    _ITUNES_LIMITER.record_backoff("itunes.apple.com", 60)
                     print(f"  [RATE LIMIT] {exc.code} on country={country}; sleeping 5s")
                     time.sleep(5)
                     retries -= 1
@@ -291,6 +301,7 @@ def fetch_official(artist: str, title: str) -> dict | None:
 
 def fetch_lyrics(artist: str, title: str) -> str | None:
     """Fetch synced (preferred) or plain lyrics from LrcLib, fuzzy-verified."""
+    _LRCLIB_LIMITER.acquire("lrclib.net")
     try:
         params = urllib.parse.urlencode({"q": f"{artist} {title}"})
         req = urllib.request.Request(
@@ -300,6 +311,7 @@ def fetch_lyrics(artist: str, title: str) -> str | None:
         results = pipeline_utils.urlopen_json_cached(
             req, timeout=config.NETWORK_TIMEOUT_SECONDS
         )
+        _LRCLIB_LIMITER.record_request("lrclib.net")
         for res in results:
             if is_match(
                 artist, title,
