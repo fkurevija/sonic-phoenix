@@ -599,6 +599,10 @@ A prior script was killed mid-write. Run `python 05A_repair_json.py` to sanitize
 
 ---
 
+## 🤖 AI Disclosure
+
+Portions of this codebase, documentation, or tests were generated or refactored with the assistance of AI tools (e.g. GitHub Copilot, Claude, ChatGPT). All AI-generated outputs have been reviewed, tested, and verified by human maintainers.
+
 ## License
 
 MIT License
