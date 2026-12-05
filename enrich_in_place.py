@@ -32,9 +32,10 @@ from mutagen.mp4 import MP4, MP4Cover
 
 import config
 import pipeline_utils
+import meta_tronome
 import pipeline_state
 
-LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
+LRCLIB_SEARCH_URL = meta_tronome.proxy_url("https://lrclib.net/api/search")
 USER_AGENT = config.APP_USER_AGENT
 CONTAINER_PREFIX = "/media/Music/"
 

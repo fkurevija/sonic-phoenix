@@ -14,9 +14,10 @@ ctx.check_hostname = False
 ctx.verify_mode = ssl.CERT_NONE
 
 import config
+import meta_tronome
 
 UA = {'User-Agent': config.MUSICBRAINZ_USER_AGENT}
-MB_BASE = "https://musicbrainz.org/ws/2/release/"
+MB_BASE = meta_tronome.proxy_url("https://musicbrainz.org/ws/2/release/")
 KEY = "62db651bc4b141e5ab3cd1440920c98f"
 LID = "http://localhost:8686/api/v1"
 MUSIC_ROOT = "/mnt/Storage/Music"
@@ -86,7 +87,7 @@ def find_album_folder(artist, album):
     return None
 
 def get_artist_mbid(name):
-    url = "https://musicbrainz.org/ws/2/artist/"
+    url = meta_tronome.proxy_url("https://musicbrainz.org/ws/2/artist/")
     params = urllib.parse.urlencode({'query': f'artist:"{name}"', 'fmt': 'json', 'limit': 1})
     req = urllib.request.Request(f"{url}?{params}", headers=UA)
     try:

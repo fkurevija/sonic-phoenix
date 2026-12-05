@@ -80,19 +80,20 @@ from mutagen.mp3 import MP3
 
 import config
 import pipeline_utils
+import meta_tronome
 
 _LOG = pipeline_utils.configure_logging("enrich")
 
-ITUNES_URL = "https://itunes.apple.com/search"
-LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
+ITUNES_URL = meta_tronome.proxy_url("https://itunes.apple.com/search")
+LRCLIB_SEARCH_URL = meta_tronome.proxy_url("https://lrclib.net/api/search")
 
 USER_AGENT = config.ITUNES_USER_AGENT
 LRCLIB_USER_AGENT = config.LRCLIB_USER_AGENT
 
 # Shared rate limiters so Blissful and ultimate-music-manager
 # don't hammer the same services simultaneously.
-_ITUNES_LIMITER = SharedRateLimiter()
-_LRCLIB_LIMITER = SharedRateLimiter()
+_ITUNES_LIMITER = meta_tronome.NoOpWhenProxied(SharedRateLimiter())
+_LRCLIB_LIMITER = meta_tronome.NoOpWhenProxied(SharedRateLimiter())
 
 JUNK_PATTERNS = [
     r"(www\.)?[a-zA-Z0-9-]+\.(com|net|org|pk|in|me|biz|info|co|uk|cc|us)(\.[a-zA-Z]{2})?",
