@@ -15,6 +15,11 @@ Service base URLs must match meta-tronome's configured base_urls; the proxy
 path is the direct URL with its service base stripped, e.g.
 ``https://musicbrainz.org/ws/2/release/<mbid>`` ->
 ``<proxy>/proxy/musicbrainz/release/<mbid>``.
+
+Routing is deliberately scoped to the rate-limited providers the pipeline
+actually uses: the call sites route musicbrainz, itunes and lrclib. Other
+providers are not sent through the proxy and stay on their direct path, so
+the proxy only fronts the rate-limited services it is meant to protect.
 """
 
 from __future__ import annotations
