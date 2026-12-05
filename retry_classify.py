@@ -10,9 +10,10 @@ ctx.check_hostname = False
 ctx.verify_mode = ssl.CERT_NONE
 
 import config
+import meta_tronome
 
 UA = {'User-Agent': config.MUSICBRAINZ_USER_AGENT}
-MB_BASE = "https://musicbrainz.org/ws/2/release/"
+MB_BASE = meta_tronome.proxy_url("https://musicbrainz.org/ws/2/release/")
 
 def mb_get(url, retries=5):
     for attempt in range(retries):

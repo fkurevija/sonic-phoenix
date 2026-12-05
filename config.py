@@ -321,6 +321,15 @@ ITUNES_USER_AGENT: str = os.environ.get(
 )
 
 # ---------------------------------------------------------------------------
+# meta-tronome metadata proxy (optional)
+# ---------------------------------------------------------------------------
+# When set, metadata-provider calls (MusicBrainz, Discogs, AcoustID,
+# iTunes, LrcLib, Shazam) are routed through this caching, rate-limiting
+# proxy and the local limiter is bypassed for those services. Unset =
+# direct calls with the local limiter (the default, unchanged behaviour).
+META_TRONOME_URL: str = os.environ.get("META_TRONOME_URL", "")
+
+# ---------------------------------------------------------------------------
 # Soundcloud (API client ID — optional, for track/album lookup)
 # ---------------------------------------------------------------------------
 # Register an app at https://developers.soundcloud.com/

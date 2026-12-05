@@ -28,6 +28,7 @@ except ImportError:
     msvcrt = None
 
 import config
+import meta_tronome
 
 # The default attempt count is single-sourced from config.NETWORK_RETRY_ATTEMPTS.
 _RTB_DEFAULT_ATTEMPTS = 3
@@ -394,10 +395,15 @@ def rate_limited_urlopen(
     sending, records success/failure afterwards. On HTTP 503/429, advances
     the host's circuit-breaker timestamp so all threads back off together.
     """
+    url = getattr(req, "full_url", str(req))
+    if meta_tronome.is_proxy_request(url):
+        # Routed through meta-tronome: the proxy owns rate limiting, so
+        # skip the local limiter and send directly.
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            return response
     if host is None:
         from urllib.parse import urlparse
 
-        url = getattr(req, "full_url", str(req))
         host = urlparse(url).hostname or ""
 
     _rate_limiter.acquire(host)

@@ -11,6 +11,7 @@ ctx.check_hostname = False
 ctx.verify_mode = ssl.CERT_NONE
 
 import config
+import meta_tronome
 
 UA = {'User-Agent': config.MUSICBRAINZ_USER_AGENT}
 
@@ -27,7 +28,7 @@ for s in studio:
 print(f"{len(needed)} unique artists need MBIDs")
 
 def mb_search_artist(name):
-    url = "https://musicbrainz.org/ws/2/artist/"
+    url = meta_tronome.proxy_url("https://musicbrainz.org/ws/2/artist/")
     params = urllib.parse.urlencode({'query': f'artist:"{name}"', 'fmt': 'json', 'limit': 1})
     req = urllib.request.Request(f"{url}?{params}", headers=UA)
     try:
